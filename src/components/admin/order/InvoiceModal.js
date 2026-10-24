@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
     Modal,
     Platform,
@@ -9,14 +10,43 @@ import {
     ActivityIndicator,
 } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { shareInvoicePdf, downloadInvoicePdf } from '../../../utils/invoiceUtils';
+import { showPopUp } from '../../../utils/popupService';
 
 
 
 
-export default function InvoiceModal({ visible, invoice, onClose, theme, loading }) {
+export default function InvoiceModal({ visible, invoice, order, onClose, theme, loading }) {
     const isDark = theme.mode === 'dark';
     const C = theme.colors;
+    const [actionLoading, setActionLoading] = useState(null);
     if (!visible) return null;
+
+    // Share / download use the same shared PDF layout as every other invoice.
+    // `order` supplies orderId + assigned mechanics; falls back to the invoice itself.
+    const handleDownload = async () => {
+        if (!invoice || actionLoading) return;
+        setActionLoading('download');
+        try {
+            const result = await downloadInvoicePdf(invoice, order || invoice);
+            if (result?.saved) showPopUp('Invoice downloaded', `${result.fileName} was saved successfully.`);
+        } catch (err) {
+            showPopUp('Error', err?.message || 'Could not download invoice');
+        } finally {
+            setActionLoading(null);
+        }
+    };
+    const handleShare = async () => {
+        if (!invoice || actionLoading) return;
+        setActionLoading('share');
+        try {
+            await shareInvoicePdf(invoice, order || invoice);
+        } catch (err) {
+            showPopUp('Error', err?.message || 'Could not share invoice');
+        } finally {
+            setActionLoading(null);
+        }
+    };
 
     // ── Helpers ───────────────────────────────────────────────────────────────
     const safeNum = (v) => {
@@ -72,9 +102,33 @@ export default function InvoiceModal({ visible, invoice, onClose, theme, loading
                 {/* ── Header ───────────────────────────────────────────────── */}
                 <View style={[invM.header, { borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)' }]}>
                     <Text style={[invM.headerTitle, { color: C.textPrimary }]}>Invoice</Text>
-                    <TouchableOpacity onPress={onClose} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-                        <Ionicons name="close" size={24} color={C.textMuted} />
-                    </TouchableOpacity>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                        {!loading && invoice && (
+                            <>
+                                <TouchableOpacity
+                                    onPress={handleDownload}
+                                    disabled={!!actionLoading}
+                                    hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+                                >
+                                    {actionLoading === 'download'
+                                        ? <ActivityIndicator size="small" color={C.primary} />
+                                        : <MaterialCommunityIcons name="download-outline" size={22} color={C.textPrimary} />}
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={handleShare}
+                                    disabled={!!actionLoading}
+                                    hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+                                >
+                                    {actionLoading === 'share'
+                                        ? <ActivityIndicator size="small" color={C.primary} />
+                                        : <MaterialCommunityIcons name="share-variant-outline" size={20} color={C.textPrimary} />}
+                                </TouchableOpacity>
+                            </>
+                        )}
+                        <TouchableOpacity onPress={onClose} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+                            <Ionicons name="close" size={24} color={C.textMuted} />
+                        </TouchableOpacity>
+                    </View>
                 </View>
 
                 {/* ── Loading / empty ───────────────────────────────────────── */}

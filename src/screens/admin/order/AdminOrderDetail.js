@@ -1387,6 +1387,7 @@ export default function AdminOrderDetail({ route, navigation }) {
             <InvoiceModal
                 visible={invoiceModalVisible}
                 invoice={invoiceData}
+                order={order}
                 onClose={() => setInvoiceModalVisible(false)}
                 theme={theme}
                 loading={invoiceLoading}

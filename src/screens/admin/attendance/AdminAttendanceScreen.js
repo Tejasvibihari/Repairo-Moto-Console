@@ -54,6 +54,7 @@ const PERIODS = [
     { key: 'month', label: 'Month' },
 ];
 const titleCase = (s) => String(s || '').replace(/\b\w/g, (ch) => ch.toUpperCase());
+const fmtKm = (meters) => `${((Number(meters) || 0) / 1000).toFixed(2)} km`;
 
 const statusColor = (status, c) =>
     status === 'working' ? c.success : status === 'on_break' ? c.warning : status === 'completed' ? '#3B82F6' : status === 'missed_signout' ? c.warning : status === 'absent' ? c.error : c.textMuted;
@@ -167,6 +168,13 @@ function RecordCard({ row, theme, nowMs, showDate, onPress }) {
                             {row.status === 'missed_signout' ? 'No sign-out' : fmtDuration(minutes)}
                         </Text>
                     </View>
+                    {(row.position === 'mechanic' || row.position === 'delivery') && (
+                        <View style={s.timeRow}>
+                            <Ionicons name="speedometer-outline" size={15} color={c.textMuted} />
+                            <Text style={[s.line, { color: c.textSecondary, flex: 1 }]}>On-duty distance</Text>
+                            <Text style={[s.hours, { color: c.textPrimary }]}>{fmtKm(row.distanceMeters)}</Text>
+                        </View>
+                    )}
                     {breakMins > 0 && (
                         <View style={s.timeRow}>
                             <Ionicons name="cafe-outline" size={15} color={c.textMuted} />
@@ -205,6 +213,15 @@ function EmployeeCard({ group, theme, onPress, showAbsent }) {
                     <Text style={[s.statValue, { color: c.textPrimary }]}>{group.days}</Text>
                     <Text style={[s.statLabel, { color: c.textMuted }]}>Days</Text>
                 </View>
+                {(group.position === 'mechanic' || group.position === 'delivery') && (
+                    <>
+                        <View style={[s.statDivider, { backgroundColor: c.border }]} />
+                        <View style={s.stat}>
+                            <Text style={[s.statValue, { color: c.textPrimary }]}>{fmtKm(group.totalDistanceMeters)}</Text>
+                            <Text style={[s.statLabel, { color: c.textMuted }]}>Distance</Text>
+                        </View>
+                    </>
+                )}
                 <View style={[s.statDivider, { backgroundColor: c.border }]} />
                 <View style={s.stat}>
                     <Text style={[s.statValue, { color: c.textPrimary }]}>{fmtDuration(group.totalMinutes)}</Text>
@@ -287,6 +304,12 @@ function DetailSheet({ item, theme, nowMs, onClose }) {
                                                 {person.status === 'missed_signout' ? 'No sign-out' : fmtDuration(rowMinutes(person, nowMs))}
                                             </Text>
                                         </View>
+                                        {(person.position === 'mechanic' || person.position === 'delivery') && (
+                                            <View style={[s.worked, { backgroundColor: c.surface, borderColor: c.border }]}>
+                                                <Text style={[s.sub, { color: c.textMuted }]}>On-duty distance</Text>
+                                                <Text style={[s.sheetName, { color: c.textPrimary }]}>{fmtKm(person.distanceMeters)}</Text>
+                                            </View>
+                                        )}
                                     </>
                                 )}
                             </>
@@ -305,6 +328,9 @@ function DetailSheet({ item, theme, nowMs, onClose }) {
                                             </Text>
                                             {rowBreakMinutes(r, nowMs) > 0 && (
                                                 <Text style={[s.line, { color: c.textMuted }]}>Breaks {fmtDuration(rowBreakMinutes(r, nowMs))}</Text>
+                                            )}
+                                            {(r.position === 'mechanic' || r.position === 'delivery') && (
+                                                <Text style={[s.line, { color: c.textMuted }]}>Distance {fmtKm(r.distanceMeters)}</Text>
                                             )}
                                             {!!r.checkIn?.address && <Text style={[s.line, { color: c.textMuted }]} numberOfLines={1}>{r.checkIn.address}</Text>}
                                         </View>
@@ -447,6 +473,7 @@ export default function AdminAttendanceScreen() {
         const present = rows.filter((r) => r.status !== 'absent');
         const completed = rows.filter((r) => r.status === 'completed');
         const total = present.reduce((sum, r) => sum + rowMinutes(r, nowMs), 0);
+        const totalDistanceMeters = present.reduce((sum, r) => sum + (r.distanceMeters || 0), 0);
         return {
             presentEmployees: new Set(present.map((r) => r.employeeId)).size,
             totalEmployees: new Set(rows.map((r) => r.employeeId)).size,
@@ -455,6 +482,7 @@ export default function AdminAttendanceScreen() {
             onBreak: rows.filter((r) => r.status === 'on_break').length,
             missed: rows.filter((r) => r.status === 'missed_signout').length,
             totalMinutes: total,
+            totalDistanceMeters,
             avgMinutes: completed.length ? Math.round(completed.reduce((sum, r) => sum + r.minutes, 0) / completed.length) : 0,
         };
     }, [rows, nowMs]);
@@ -508,6 +536,7 @@ export default function AdminAttendanceScreen() {
                                 <Tile theme={theme} label="Absent" value={summary.absent} />
                                 <Tile theme={theme} label="Working now" value={summary.working} sub={summary.onBreak > 0 ? `${summary.onBreak} on break` : undefined} />
                                 <Tile theme={theme} label="Total hours" value={fmtDuration(summary.totalMinutes)} />
+                                <Tile theme={theme} label="Distance" value={fmtKm(summary.totalDistanceMeters)} />
                             </>
                         ) : (
                             <>
@@ -515,6 +544,7 @@ export default function AdminAttendanceScreen() {
                                 <Tile theme={theme} label="Total hours" value={fmtDuration(summary.totalMinutes)} />
                                 <Tile theme={theme} label="Avg hours / day" value={summary.avgMinutes ? fmtDuration(summary.avgMinutes) : '--'} />
                                 <Tile theme={theme} label="No sign-out" value={summary.missed} />
+                                <Tile theme={theme} label="Distance" value={fmtKm(summary.totalDistanceMeters)} />
                             </>
                         )}
                     </View>

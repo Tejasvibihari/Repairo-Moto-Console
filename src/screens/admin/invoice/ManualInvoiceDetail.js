@@ -7,14 +7,11 @@ import {
 import { showPopUp } from '../../../utils/popupService';
 import { useSelector } from 'react-redux';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system/legacy';
-import { StorageAccessFramework } from 'expo-file-system/legacy';
 import { LightTheme, DarkTheme } from '../../../styles/Theme';
 import ScreenWrapper from '../../../components/common/ScreenWrapper';
 import axiosClient from '../../../services/axiosClient';
 import { adminSettingsService } from '../../../services/adminSettingsService';
+import { shareInvoicePdf, downloadInvoicePdf } from '../../../utils/invoiceUtils';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const safeNum = (v) => {
@@ -32,11 +29,6 @@ const fmt = (n) =>
 
 const fmtDate = (d) =>
     d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-
-const invoiceFileName = (invoiceNumber) => {
-    const cleanNumber = String(invoiceNumber || 'invoice').replace(/[^a-zA-Z0-9._-]+/g, '-');
-    return `Invoice-${cleanNumber}.pdf`;
-};
 
 const invoiceFromOrder = (order) => {
     if (!order) return null;
@@ -249,7 +241,8 @@ export default function ManualInvoiceDetail({ route, navigation }) {
 
     // Amount still owed by the customer — this is what the "Scan & Pay" QR
     // and bank details are for. A fully paid invoice has nothing to collect,
-    // so that section is simply omitted (see buildHTML below).
+    // so that section is simply omitted. (The shared PDF always prints bank
+    // details + QR in its footer — see utils/invoiceHtml.js.)
     const amountDue = Math.max(0, safeNum(finalPayable) - safeNum(totalSettled));
     const showCollection = invoice?.status !== 'paid' && amountDue > 0 && !!paymentSettings?.upiId;
 
@@ -285,203 +278,36 @@ export default function ManualInvoiceDetail({ route, navigation }) {
     }, [invoice]);
 
     // ── PDF generation ──────────────────────────────────────────────────────────
-    const buildHTML = useCallback(() => {
-        if (!invoice) return '';
-        const hasBusiness = !!invoice.businessDetails?.gstin;
-        const title = hasBusiness ? 'TAX INVOICE' : 'INVOICE';
-        const b = invoice.businessDetails || {};
-        const c = invoice.customerDetails || {};
-        const v = invoice.vehicleDetails || {};
-
-        const renderItems = (items, type) => {
-            if (!items?.length) return '';
-            return items.map((item) => {
-                const name = type === 'service' ? item.serviceName : item.partName;
-                const qty = safeNum(item.quantity) || 1;
-                const unitPrice = safeNum(item.price);
-                const effPrice = effectivePrice(item);
-                const discounted = effPrice < unitPrice;
-                return `
-        <tr>
-            <td style="padding: 10px; border-bottom: 1px solid #ddd;">${name}</td>
-            <td style="padding: 10px; border-bottom: 1px solid #ddd; text-align: center;">${qty}</td>
-            <td style="padding: 10px; border-bottom: 1px solid #ddd; text-align: right;">${fmt(unitPrice)}</td>
-            <td style="padding: 10px; border-bottom: 1px solid #ddd; text-align: right;">${discounted ? '-' + fmt((unitPrice - effPrice) * qty) : '-'}</td>
-            <td style="padding: 10px; border-bottom: 1px solid #ddd; text-align: right; font-weight: bold;">${fmt(effPrice * qty)}</td>
-        </tr>`;
-            }).join('');
-        };
-
-        return `
-        <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
-        <style>
-            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; padding: 30px; color: #333; }
-            .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 40px; }
-            .company-name { font-size: 24px; font-weight: bold; color: #222; margin-bottom: 5px; }
-            .company-info { font-size: 14px; color: #555; line-height: 1.5; }
-            .invoice-title { font-size: 28px; font-weight: bold; color: #e2a731; text-align: right; letter-spacing: 1px; }
-            .meta-info { text-align: right; font-size: 14px; margin-top: 10px; line-height: 1.5; }
-            .details-section { display: flex; justify-content: space-between; margin-bottom: 30px; border-top: 2px solid #e2a731; padding-top: 20px; }
-            .billed-to { width: 45%; }
-            .vehicle-info { width: 45%; text-align: right; }
-            .section-title { font-size: 12px; font-weight: bold; color: #888; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 1px; }
-            .detail-text { font-size: 14px; line-height: 1.6; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
-            th { background-color: #f8f9fa; padding: 12px 10px; text-align: left; font-size: 13px; color: #555; text-transform: uppercase; border-bottom: 2px solid #ddd; }
-            th.right { text-align: right; } th.center { text-align: center; }
-            .totals { width: 40%; float: right; }
-            .total-row { display: flex; justify-content: space-between; padding: 8px 0; font-size: 14px; }
-            .total-row.grand-total { font-size: 18px; font-weight: bold; color: #e2a731; border-top: 2px solid #e2a731; padding-top: 15px; margin-top: 10px; }
-            .clear { clear: both; }
-            .footer { text-align: center; margin-top: 50px; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; color: #888; }
-            .collection { clear: both; margin-top: 30px; padding-top: 20px; border-top: 2px solid #e2a731; display: flex; justify-content: space-between; align-items: flex-start; }
-            .collection-qr { text-align: center; }
-            .collection-qr img { width: 150px; height: 150px; border: 1px solid #ddd; border-radius: 8px; padding: 6px; }
-            .collection-qr .amt { font-size: 13px; font-weight: bold; color: #e2a731; margin-top: 8px; }
-            .collection-qr .hint { font-size: 10px; color: #888; margin-top: 2px; }
-            .collection-bank { width: 55%; }
-            .collection-bank .section-title { font-size: 12px; font-weight: bold; color: #888; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 1px; }
-            .collection-bank table { width: 100%; margin-bottom: 0; }
-            .collection-bank td { padding: 3px 0; font-size: 13px; border: none; }
-            .collection-bank td:first-child { color: #888; width: 40%; }
-            .collection-bank td:last-child { font-weight: 600; }
-        </style></head><body>
-        <div class="header">
-            <div class="company-info">
-                <div class="company-name">Repairo Moto</div>
-                <div>5c/12 Manna Singh Lane, Vivekanand Marg</div>
-                <div>North S.K Puri, Boring Road, Patna - 800013</div>
-                <div>Phone: +91 9229207021 | Email: repairomoto@gmail.com</div>
-                <div>GSTIN: 10AAXCS3327A1ZO</div>
-            </div>
-            <div>
-                <div class="invoice-title">${title}</div>
-                <div class="meta-info">
-                    <div><strong>Invoice No:</strong> #${invoice.invoiceNumber}</div>
-                    <div><strong>Date:</strong> ${fmtDate(invoice.invoiceDate)}</div>
-                    ${pd.razorpayPaymentId ? `<div><strong>Txn ID:</strong> ${pd.razorpayPaymentId}</div>` : ''}
-                </div>
-            </div>
-        </div>
-        <div class="details-section">
-            <div class="billed-to">
-                <div class="section-title">Billed To</div>
-                ${hasBusiness
-                ? `<div class="detail-text"><strong>${b.businessName || ''}</strong><br>GSTIN: ${b.gstin || ''}<br>${b.businessAddress || ''}<br>${b.businessCity || ''}, ${b.businessState || ''} - ${b.businessPincode || ''}</div>`
-                : `<div class="detail-text"><strong>${c.name || 'Customer'}</strong><br>${c.email ? c.email + '<br>' : ''}${c.contactNo ? c.contactNo + '<br>' : ''}${c.address ? c.address + '<br>' : ''}${c.city || ''}</div>`
-            }
-            </div>
-            <div class="vehicle-info">
-                <div class="section-title">Vehicle Details</div>
-                <div class="detail-text">
-                    <strong>${v.brand || ''} ${v.model || ''} ${v.modelName ? '(' + v.modelName + ')' : ''}</strong><br>
-                    ${v.cc ? v.cc + ' cc<br>' : ''}${v.bs || ''}
-                </div>
-            </div>
-        </div>
-        <table>
-            <thead><tr>
-                <th>Description</th><th class="center">Qty</th>
-                <th class="right">Unit Price</th><th class="right">Discount</th><th class="right">Amount</th>
-            </tr></thead>
-            <tbody>
-                ${renderItems(invoice.serviceProvided, 'service')}
-                ${renderItems(invoice.partsUsed, 'part')}
-            </tbody>
-        </table>
-        <div class="totals">
-            ${subTotal > 0 ? `<div class="total-row"><span>Subtotal</span><span>${fmt(subTotal)}</span></div>` : ''}
-            ${billDiscount > 0 ? `<div class="total-row"><span>Bill Discount</span><span style="color:#e2a731;">-${fmt(billDiscount)}</span></div>` : ''}
-            ${referralDiscount > 0 ? `<div class="total-row"><span>Referral Discount</span><span style="color:#e2a731;">-${fmt(referralDiscount)}</span></div>` : ''}
-            ${sgst > 0 ? `<div class="total-row"><span>SGST (${sgstRate}%)</span><span>${fmt(sgst)}</span></div>` : ''}
-            ${cgst > 0 ? `<div class="total-row"><span>CGST (${cgstRate}%)</span><span>${fmt(cgst)}</span></div>` : ''}
-            ${walletUsed > 0 ? `<div class="total-row"><span>Wallet Used</span><span style="color:#e2a731;">-${fmt(walletUsed)}</span></div>` : ''}
-            <div class="total-row grand-total"><span>${amountDue > 0 ? 'Amount Due' : 'Total Paid'}</span><span>${fmt(amountDue > 0 ? amountDue : (totalSettled || finalPayable))}</span></div>
-        </div>
-        <div class="clear"></div>
-        ${showCollection ? (() => {
-                const hasBankDetails = paymentSettings.bankAccountNumber || paymentSettings.bankIFSC;
-                return `
-        <div class="collection">
-            <div class="collection-qr">
-                <img src="${qrImgUrl}" />
-                <div class="amt">Scan & Pay ${fmt(amountDue)}</div>
-                <div class="hint">UPI: ${paymentSettings.upiId}</div>
-            </div>
-            ${hasBankDetails ? `
-            <div class="collection-bank">
-                <div class="section-title">Bank Transfer</div>
-                <table>
-                    ${paymentSettings.bankAccountName ? `<tr><td>Account Name</td><td>${paymentSettings.bankAccountName}</td></tr>` : ''}
-                    ${paymentSettings.bankAccountNumber ? `<tr><td>Account Number</td><td>${paymentSettings.bankAccountNumber}</td></tr>` : ''}
-                    ${paymentSettings.bankIFSC ? `<tr><td>IFSC Code</td><td>${paymentSettings.bankIFSC}</td></tr>` : ''}
-                    ${paymentSettings.bankName ? `<tr><td>Bank</td><td>${paymentSettings.bankName}</td></tr>` : ''}
-                    ${paymentSettings.bankBranch ? `<tr><td>Branch</td><td>${paymentSettings.bankBranch}</td></tr>` : ''}
-                </table>
-            </div>` : ''}
-        </div>`;
-            })() : ''}
-        <div class="footer">Thank you for choosing Repairo Moto!<br>This is a computer-generated invoice.</div>
-        </body></html>`;
-    }, [invoice, paymentSettings, showCollection, amountDue, qrImgUrl]);
-
+    // The PDF layout is shared with the customer app and the web dashboard
+    // (see utils/invoiceHtml.js) — manual invoices and order invoices now print
+    // exactly the same. For an order invoice the invoice already carries the
+    // order's fields (orderId, mechanicIds, ...), so it doubles as the "order".
     const handleShare = useCallback(async () => {
         if (!invoice) return;
         setSharing(true);
         try {
-            const html = buildHTML();
-            const { uri: temporaryUri } = await Print.printToFileAsync({ html, base64: false });
-            const namedUri = `${FileSystem.cacheDirectory}${invoiceFileName(invoice.invoiceNumber)}`;
-            await FileSystem.copyAsync({ from: temporaryUri, to: namedUri });
-            await Sharing.shareAsync(namedUri, {
-                mimeType: 'application/pdf',
-                dialogTitle: `Invoice #${invoice.invoiceNumber}`,
-                UTI: 'com.adobe.pdf',
-            });
+            await shareInvoicePdf(invoice, invoice);
         } catch (err) {
             showPopUp('Error', err?.message || 'Could not share invoice');
         } finally {
             setSharing(false);
         }
-    }, [invoice, buildHTML]);
+    }, [invoice]);
 
     const handleDownload = useCallback(async () => {
         if (!invoice) return;
         setDownloading(true);
         try {
-            const html = buildHTML();
-            const { uri: temporaryUri } = await Print.printToFileAsync({ html, base64: false });
-            const fileName = invoiceFileName(invoice.invoiceNumber);
-
-            if (Platform.OS === 'android') {
-                const permission = await StorageAccessFramework.requestDirectoryPermissionsAsync();
-                if (!permission.granted) return;
-
-                const destinationUri = await StorageAccessFramework.createFileAsync(
-                    permission.directoryUri,
-                    fileName,
-                    'application/pdf'
-                );
-                const base64 = await FileSystem.readAsStringAsync(temporaryUri, {
-                    encoding: FileSystem.EncodingType.Base64,
-                });
-                await FileSystem.writeAsStringAsync(destinationUri, base64, {
-                    encoding: FileSystem.EncodingType.Base64,
-                });
-                showPopUp('Invoice downloaded', `${fileName} was saved successfully.`);
-            } else {
-                await Sharing.shareAsync(temporaryUri, {
-                    mimeType: 'application/pdf',
-                    dialogTitle: `Save ${fileName}`,
-                    UTI: 'com.adobe.pdf',
-                });
+            const result = await downloadInvoicePdf(invoice, invoice);
+            if (result?.saved) {
+                showPopUp('Invoice downloaded', `${result.fileName} was saved successfully.`);
             }
         } catch (err) {
             showPopUp('Error', err?.message || 'Could not download invoice');
         } finally {
             setDownloading(false);
         }
-    }, [invoice, buildHTML]);
+    }, [invoice]);
 
     const handleEdit = useCallback(() => {
         navigation.navigate('AdminEditManualInvoice', { invoiceId, invoice });

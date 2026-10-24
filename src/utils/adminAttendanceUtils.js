@@ -179,7 +179,7 @@ export function groupByEmployee(rows, nowMs = Date.now()) {
         if (!g) {
             g = {
                 employeeId: r.employeeId, name: r.name, position: r.position, phone: r.phone, profileImage: r.profileImage,
-                days: 0, totalMinutes: 0, completedDays: 0, completedMinutes: 0, missedSignOut: 0, working: false, onBreak: false, lastDate: null, rows: [],
+                days: 0, totalMinutes: 0, totalDistanceMeters: 0, completedDays: 0, completedMinutes: 0, missedSignOut: 0, working: false, onBreak: false, lastDate: null, rows: [],
             };
             map.set(r.employeeId, g);
         }
@@ -188,6 +188,7 @@ export function groupByEmployee(rows, nowMs = Date.now()) {
         const m = rowMinutes(r, nowMs);
         g.days += 1;
         g.totalMinutes += m;
+        g.totalDistanceMeters += r.distanceMeters || 0;
         if (r.status === 'completed') { g.completedDays += 1; g.completedMinutes += m; }
         if (r.status === 'missed_signout') g.missedSignOut += 1;
         if (r.status === 'working') g.working = true;
