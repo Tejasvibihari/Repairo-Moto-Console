@@ -1,5 +1,13 @@
-// Add / edit one service.
-//   <ServiceFormModal visible service={null | serviceToEdit} onClose onSave={async (payload) => {...}} />
+// Add / edit a service.
+//   <ServiceFormModal visible service={null | serviceToEdit} brands initialTargets onClose onSave={async (payload) => {...}} />
+//
+// Services belong to a bike brand + model.
+//   • Adding:  tick any number of brands and, under each, any number of models. The service
+//              (same name, price, description, time, priority) is created once for each model.
+//              payload.targets = [{ brand, models: [modelId, ...] }]
+//   • Editing: one entry only, so a single brand and model are chosen.
+//              payload.brand / payload.model
+// `brands` = [{ _id, brandName, models: [{ _id, name }] }]. `initialTargets` = { [brandId]: [modelId] } to pre-tick.
 // `onSave` should throw on failure; the message is shown inside the sheet.
 import React, { useEffect, useState } from 'react';
 import {
@@ -8,14 +16,17 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { getServiceApiError } from '../../../services/serviceCatalogService';
-import { formatDuration, validateServiceForm, MAX_NAME, MAX_DESCRIPTION } from '../../../utils/serviceUtils';
+import { formatDuration, validateServiceForm, validateBikeSelection, countTargets, MAX_NAME, MAX_DESCRIPTION } from '../../../utils/serviceUtils';
 
 const TIME_PRESETS = [30, 60, 90, 120, 180];
 
-export default function ServiceFormModal({ visible, service, onClose, onSave, theme, isDark }) {
+export default function ServiceFormModal({ visible, service, brands = [], initialTargets, onClose, onSave, theme, isDark }) {
     const C = theme.colors;
     const editing = !!service;
 
+    const [targets, setTargets] = useState({});   // create: { [brandId]: [modelId, ...] }
+    const [brand, setBrand] = useState('');        // edit: single brand / model
+    const [model, setModel] = useState('');
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
     const [price, setPrice] = useState('');
@@ -27,6 +38,9 @@ export default function ServiceFormModal({ visible, service, onClose, onSave, th
     // Reset the form every time the sheet opens
     useEffect(() => {
         if (!visible) return;
+        setTargets(service ? {} : { ...(initialTargets || {}) });
+        setBrand(service?.brand ? String(service.brand) : '');
+        setModel(service?.model ? String(service.model) : '');
         setName(service?.name || '');
         setDescription(service?.description || '');
         setPrice(service?.price == null ? '' : String(service.price));
@@ -36,7 +50,23 @@ export default function ServiceFormModal({ visible, service, onClose, onSave, th
         setError(null);
     }, [visible, service]);
 
+    const modelsOf = (brandId) => brands.find((b) => b._id === brandId)?.models || [];
+    const toggleBrand = (brandId) => setTargets((cur) => {
+        const next = { ...cur };
+        if (next[brandId]) delete next[brandId];
+        else next[brandId] = modelsOf(brandId).map((m) => m._id); // ticking a brand selects all its models
+        return next;
+    });
+    const toggleModel = (brandId, modelId) => setTargets((cur) => {
+        const picked = cur[brandId] || [];
+        return { ...cur, [brandId]: picked.includes(modelId) ? picked.filter((id) => id !== modelId) : [...picked, modelId] };
+    });
+    const setAllModels = (brandId, all) => setTargets((cur) => ({ ...cur, [brandId]: all ? modelsOf(brandId).map((m) => m._id) : [] }));
+    const combos = countTargets(targets);
+
     const submit = async () => {
+        const bikeProblem = validateBikeSelection({ editing, brand, model, targets }, brands);
+        if (bikeProblem) { setError(bikeProblem); return; }
         const problem = validateServiceForm({ name, price, estimatedMinutes: minutes, priority });
         if (problem) { setError(problem); return; }
         setSaving(true);
@@ -49,6 +79,12 @@ export default function ServiceFormModal({ visible, service, onClose, onSave, th
                 estimatedMinutes: Math.round(Number(minutes)),
             };
             if (String(priority).trim() !== '') payload.priority = Number(priority);
+            if (editing) {
+                payload.brand = brand;
+                payload.model = model;
+            } else {
+                payload.targets = Object.entries(targets).map(([b, models]) => ({ brand: b, models }));
+            }
             await onSave(payload);
         } catch (e) {
             setError(getServiceApiError(e, 'Could not save the service.'));
@@ -74,7 +110,7 @@ export default function ServiceFormModal({ visible, service, onClose, onSave, th
                             <View style={{ flex: 1 }}>
                                 <Text style={[s.title, { color: C.textPrimary }]}>{editing ? 'Edit service' : 'Add service'}</Text>
                                 <Text style={{ color: C.textMuted, fontSize: 12, marginTop: 2 }}>
-                                    Saved services can be picked when creating an invoice.
+                                    {editing ? 'Changes apply to this brand and model only.' : 'Pick the brands and models this service is for.'}
                                 </Text>
                             </View>
                             <TouchableOpacity onPress={onClose} disabled={saving} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
@@ -82,7 +118,95 @@ export default function ServiceFormModal({ visible, service, onClose, onSave, th
                             </TouchableOpacity>
                         </View>
 
-                        <ScrollView style={{ maxHeight: 460 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                        <ScrollView style={{ maxHeight: 500 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                            {editing ? (
+                                <>
+                                    <Text style={[s.label, { color: C.textMuted, marginTop: 8 }]}>BRAND *</Text>
+                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
+                                        {brands.map((b) => {
+                                            const on = brand === b._id;
+                                            return (
+                                                <TouchableOpacity key={b._id} onPress={() => { setBrand(b._id); setModel(''); }} activeOpacity={0.8}
+                                                    style={[s.chip, { borderColor: on ? C.primary : C.border, backgroundColor: on ? C.primary : C.surfaceLow }]}>
+                                                    <Text style={{ fontSize: 12.5, fontWeight: on ? '800' : '600', color: on ? '#1a1a1a' : C.textPrimary }}>{b.brandName}</Text>
+                                                </TouchableOpacity>
+                                            );
+                                        })}
+                                    </ScrollView>
+                                    <Text style={[s.label, { color: C.textMuted }]}>MODEL *</Text>
+                                    {!brand ? (
+                                        <Text style={[s.help, { color: C.textMuted, marginTop: 0 }]}>Select a brand first.</Text>
+                                    ) : (
+                                        <View style={s.wrap}>
+                                            {modelsOf(brand).map((m) => {
+                                                const on = model === m._id;
+                                                return (
+                                                    <TouchableOpacity key={m._id} onPress={() => setModel(m._id)} activeOpacity={0.8}
+                                                        style={[s.chip, { borderColor: on ? C.primary : C.border, backgroundColor: on ? C.primary : C.surfaceLow }]}>
+                                                        <Text style={{ fontSize: 12.5, fontWeight: on ? '800' : '600', color: on ? '#1a1a1a' : C.textPrimary }}>{m.name}</Text>
+                                                    </TouchableOpacity>
+                                                );
+                                            })}
+                                        </View>
+                                    )}
+                                </>
+                            ) : (
+                                <>
+                                    <View style={[s.rowBetween, { marginTop: 8 }]}>
+                                        <Text style={[s.labelPlain, { color: C.textMuted }]}>BRANDS &amp; MODELS *</Text>
+                                        <Text style={{ fontSize: 12, fontWeight: '700', color: combos ? C.primary : C.textMuted }}>{combos} selected</Text>
+                                    </View>
+                                    <Text style={[s.help, { color: C.textMuted, marginTop: 2 }]}>
+                                        Tick every brand and model this service (at this price) applies to. It is created once for each.
+                                    </Text>
+                                    <View style={[s.pickBox, { borderColor: C.border, backgroundColor: C.surfaceLow }]}>
+                                        <ScrollView style={{ maxHeight: 260 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                                            {brands.length === 0 && (
+                                                <Text style={{ color: C.textMuted, fontSize: 13, padding: 14 }}>No brands yet. Add brands and models first.</Text>
+                                            )}
+                                            {brands.map((b, i) => {
+                                                const on = !!targets[b._id];
+                                                const picked = targets[b._id] || [];
+                                                return (
+                                                    <View key={b._id} style={{ borderBottomWidth: i === brands.length - 1 ? 0 : StyleSheet.hairlineWidth, borderBottomColor: C.border }}>
+                                                        <TouchableOpacity onPress={() => toggleBrand(b._id)} activeOpacity={0.8} style={[s.brandRow, { backgroundColor: on ? `${C.primary}1A` : 'transparent' }]}>
+                                                            <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={on ? C.primary : C.textMuted} />
+                                                            <Text style={{ flex: 1, color: C.textPrimary, fontWeight: '800', fontSize: 14 }}>{b.brandName}</Text>
+                                                            <Text style={{ color: C.textMuted, fontSize: 11.5 }}>{on ? `${picked.length}/${b.models.length}` : b.models.length} models</Text>
+                                                        </TouchableOpacity>
+                                                        {on && (
+                                                            <View style={s.modelsWrap}>
+                                                                {b.models.length === 0 ? (
+                                                                    <Text style={{ color: '#EF4444', fontSize: 12 }}>This brand has no models yet.</Text>
+                                                                ) : (
+                                                                    <>
+                                                                        <View style={{ flexDirection: 'row', gap: 16, marginBottom: 8 }}>
+                                                                            <TouchableOpacity onPress={() => setAllModels(b._id, true)}><Text style={{ color: C.primary, fontSize: 12, fontWeight: '800' }}>Select all</Text></TouchableOpacity>
+                                                                            <TouchableOpacity onPress={() => setAllModels(b._id, false)}><Text style={{ color: C.textMuted, fontSize: 12, fontWeight: '700' }}>Clear</Text></TouchableOpacity>
+                                                                        </View>
+                                                                        <View style={s.wrap}>
+                                                                            {b.models.map((m) => {
+                                                                                const mOn = picked.includes(m._id);
+                                                                                return (
+                                                                                    <TouchableOpacity key={m._id} onPress={() => toggleModel(b._id, m._id)} activeOpacity={0.8}
+                                                                                        style={[s.chip, { borderColor: mOn ? C.primary : C.border, backgroundColor: mOn ? C.primary : C.surface }]}>
+                                                                                        <Text style={{ fontSize: 12.5, fontWeight: mOn ? '800' : '600', color: mOn ? '#1a1a1a' : C.textPrimary }}>{m.name}</Text>
+                                                                                    </TouchableOpacity>
+                                                                                );
+                                                                            })}
+                                                                        </View>
+                                                                    </>
+                                                                )}
+                                                            </View>
+                                                        )}
+                                                    </View>
+                                                );
+                                            })}
+                                        </ScrollView>
+                                    </View>
+                                </>
+                            )}
+
                             <Text style={[s.label, { color: C.textMuted }]}>SERVICE NAME *</Text>
                             <TextInput
                                 value={name}
@@ -182,7 +306,7 @@ export default function ServiceFormModal({ visible, service, onClose, onSave, th
                             >
                                 {saving
                                     ? <ActivityIndicator size="small" color="#1a1a1a" />
-                                    : <Text style={{ fontSize: 14, fontWeight: '900', color: '#1a1a1a' }}>{editing ? 'Save changes' : 'Add service'}</Text>}
+                                    : <Text style={{ fontSize: 14, fontWeight: '900', color: '#1a1a1a' }}>{editing ? 'Save changes' : combos > 1 ? `Add to ${combos} models` : 'Add service'}</Text>}
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -203,6 +327,12 @@ const s = StyleSheet.create({
     title: { fontSize: 18, fontWeight: '800' },
     twoCol: { flexDirection: 'row', gap: 10 },
     label: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8, marginTop: 16, marginBottom: 6 },
+    labelPlain: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8 },
+    rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    pickBox: { borderWidth: 1, borderRadius: 14, marginTop: 8, overflow: 'hidden' },
+    brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 12 },
+    modelsWrap: { paddingHorizontal: 12, paddingBottom: 12, paddingLeft: 44 },
     help: { fontSize: 11.5, lineHeight: 16, marginTop: 6 },
     input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 11, fontSize: 14 },
     chip: { paddingHorizontal: 13, paddingVertical: 7, borderRadius: 20, borderWidth: 1 },

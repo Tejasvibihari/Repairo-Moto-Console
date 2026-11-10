@@ -14,7 +14,7 @@ import ScreenWrapper from '../../../components/common/ScreenWrapper';
 import axiosClient from '../../../services/axiosClient';
 import { leadService } from '../../../services/leadService';
 import { serviceCatalogService } from '../../../services/serviceCatalogService';
-import { formatDuration, formatPrice } from '../../../utils/serviceUtils';
+import { formatDuration, formatPrice, servicesForVehicle } from '../../../utils/serviceUtils';
 import LeadPickerModal from '../../../components/admin/invoice/LeadPickerModal';
 
 const { height: SCREEN_H, width: SCREEN_W } = Dimensions.get('window');
@@ -153,9 +153,11 @@ const srS = StyleSheet.create({
 // and listed with checkboxes, so several can be added at once (each becomes its
 // own line, quantity 1, at its saved price). "Other (enter manually)" lets the
 // user type any service name instead.
+// Saved services belong to a brand + model, so the list is narrowed to the invoice's
+// `vehicle`; if the vehicle is empty or nothing matches, every service is shown.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
+const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme, vehicle }) => {
     const C = theme.colors;
     const insets = useSafeAreaInsets();
     const nameKey = type === 'part' ? 'partName' : 'serviceName';
@@ -240,6 +242,9 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
         return () => { cancelled = true; };
     }, [visible, usesCatalog]);
 
+    const forBike = servicesForVehicle(catalog, vehicle || {});
+    const bikeMatched = forBike.length > 0;
+    const shownCatalog = bikeMatched ? forBike : catalog;
     const selectedServices = catalog.filter((svc) => selectedIds.includes(svc._id));
     const multi = usesCatalog && selectedServices.length > 1;
     const showNameInput = !usesCatalog || manual;
@@ -397,7 +402,7 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
                                 ) : (
                                     <View style={[pkS.list, { borderColor: C.border, backgroundColor: C.surfaceLow }]}>
                                         <ScrollView style={{ maxHeight: 230 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                                            {catalog.map((svc) => {
+                                            {shownCatalog.map((svc) => {
                                                 const on = selectedIds.includes(svc._id);
                                                 return (
                                                     <TouchableOpacity
@@ -410,7 +415,7 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
                                                         <View style={{ flex: 1 }}>
                                                             <Text style={{ color: C.textPrimary, fontWeight: '700', fontSize: 14 }} numberOfLines={2}>{svc.name}</Text>
                                                             <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 1 }} numberOfLines={1}>
-                                                                Approx. {formatDuration(svc.estimatedMinutes)}
+                                                                {!bikeMatched && svc.brandName ? `${svc.brandName} ${svc.modelName} · ` : ''}Approx. {formatDuration(svc.estimatedMinutes)}
                                                             </Text>
                                                         </View>
                                                         <Text style={{ color: C.textPrimary, fontWeight: '800', fontSize: 14 }}>{formatPrice(svc.price)}</Text>
@@ -442,6 +447,13 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
                                             Each is added as a separate line (quantity 1). Edit a line afterwards to change its quantity or add a discount.
                                         </Text>
                                     </View>
+                                )}
+                                {!catalogLoading && catalog.length > 0 && (
+                                    <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 6 }}>
+                                        {bikeMatched
+                                            ? `Showing services for ${[vehicle?.brand, vehicle?.modelName || vehicle?.model].filter(Boolean).join(' ')}.`
+                                            : "No saved services match this invoice's vehicle, so all services are shown."}
+                                    </Text>
                                 )}
                                 {!!catalogNote && <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 6 }}>{catalogNote}</Text>}
                             </View>
@@ -1348,6 +1360,7 @@ export default function CreateInvoiceScreen({ navigation, route }) {
                 type={drawerType}
                 editItem={editItem}
                 theme={theme}
+                vehicle={vehicle}
             />
 
             <LeadPickerModal

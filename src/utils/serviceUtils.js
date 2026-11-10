@@ -20,6 +20,47 @@ export const formatPrice = (price) => {
     return `₹${n.toLocaleString('en-IN')}`;
 };
 
+/** "Hero Splendor" - the bike a service belongs to. */
+export const bikeLabel = (service) => [service?.brandName, service?.modelName].filter(Boolean).join(' ');
+
+const norm = (v) => String(v ?? '').trim().toLowerCase();
+
+/**
+ * Services saved for a bike, matched by brand / model NAME (an invoice stores the vehicle
+ * as free text). `vehicle` = { brand, model, modelName }. Brand is matched first; the
+ * model too when the vehicle has one.
+ */
+export const servicesForVehicle = (services, vehicle = {}) => {
+    const brand = norm(vehicle.brand);
+    if (!brand) return [];
+    const models = [vehicle.model, vehicle.modelName].map(norm).filter(Boolean);
+    return services.filter((s) => norm(s.brandName) === brand && (!models.length || models.includes(norm(s.modelName))));
+};
+
+/** Number of brand/model combinations ticked in a { [brandId]: [modelId] } map. */
+export const countTargets = (targets = {}) =>
+    Object.values(targets).reduce((n, ids) => n + ids.length, 0);
+
+/**
+ * Brand / model part of the form. Creating needs at least one brand with at least one
+ * model ticked; editing needs exactly one brand and model. Returns an error message or null.
+ */
+export const validateBikeSelection = ({ editing, brand, model, targets }, brands = []) => {
+    if (editing) {
+        if (!brand) return 'Select a brand.';
+        if (!model) return 'Select a model.';
+        return null;
+    }
+    const picked = Object.entries(targets || {});
+    if (picked.length === 0) return 'Select at least one brand and model.';
+    const empty = picked.find(([, ids]) => ids.length === 0);
+    if (empty) {
+        const name = brands.find((b) => b._id === empty[0])?.brandName || 'the brand';
+        return `Select at least one model for ${name} (or untick the brand).`;
+    }
+    return null;
+};
+
 export const sortServices = (services) =>
     [...services].sort((a, b) => (a.priority - b.priority) || String(a.name).localeCompare(String(b.name)));
 

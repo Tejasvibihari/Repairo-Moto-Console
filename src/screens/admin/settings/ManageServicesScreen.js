@@ -1,7 +1,8 @@
 // src/screens/admin/settings/ManageServicesScreen.js
 //
 // Admin / Manager / Operational Manager control for the services the shop offers:
-//   • create, edit and delete services (name, description, price, priority, approx. time)
+//   • services are defined per bike brand + model (name, description, price, priority, approx. time)
+//   • create one service for many brands and models at once; edit / delete one entry at a time
 //   • the saved services can be picked when creating an invoice
 //
 // Server: /api/admin/services (guarded by authAdmin + requireAdminOrManager).
@@ -25,7 +26,7 @@ import ServiceFormModal from '../../../components/admin/services/ServiceFormModa
 import { showPopUp } from '../../../utils/popupService';
 import { selectUserRole } from '../../../store/slices/authSlice';
 import { serviceCatalogService, getServiceApiError } from '../../../services/serviceCatalogService';
-import { canManageServices, formatDuration, formatPrice, sortServices } from '../../../utils/serviceUtils';
+import { bikeLabel, canManageServices, formatDuration, formatPrice, sortServices } from '../../../utils/serviceUtils';
 
 const TITLE = 'Services';
 
@@ -40,6 +41,16 @@ function ServiceCard({ service, theme, busy, onEdit, onDelete }) {
 
                 <View style={{ flex: 1 }}>
                     <Text style={[styles.name, { color: C.textPrimary }]} numberOfLines={2}>{service.name}</Text>
+                    {service.brand ? (
+                        <View style={styles.bikeRow}>
+                            <Ionicons name="bicycle-outline" size={14} color={C.primary} />
+                            <Text style={{ color: C.textPrimary, fontSize: 12.5, fontWeight: '700' }} numberOfLines={1}>{bikeLabel(service)}</Text>
+                        </View>
+                    ) : (
+                        <View style={[styles.tag, { alignSelf: 'flex-start', marginTop: 4, backgroundColor: '#F59E0B1F', borderColor: '#F59E0B66' }]}>
+                            <Text style={{ fontSize: 11.5, fontWeight: '800', color: C.textPrimary }}>Brand/model not set - edit to assign</Text>
+                        </View>
+                    )}
                     {!!service.description && (
                         <Text style={{ color: C.textMuted, fontSize: 12, marginTop: 2 }} numberOfLines={2}>{service.description}</Text>
                     )}
@@ -86,6 +97,8 @@ export default function ManageServicesScreen() {
     const allowed = canManageServices(role, user);
 
     const [services, setServices] = useState([]);
+    const [brands, setBrands] = useState([]);
+    const [filterBrand, setFilterBrand] = useState('');   // '' = all brands
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState(null);
@@ -116,6 +129,16 @@ export default function ManageServicesScreen() {
     }, []);
 
     useEffect(() => { if (allowed) load(); else setLoading(false); }, [allowed, load]);
+    useEffect(() => {
+        if (!allowed) return;
+        serviceCatalogService.brands().then(setBrands).catch(() => setBrands([]));
+    }, [allowed]);
+
+    const visibleServices = filterBrand ? services.filter((sv) => String(sv.brand) === filterBrand) : services;
+    // Adding while a brand is filtered pre-ticks that brand with all its models.
+    const initialTargets = filterBrand
+        ? { [filterBrand]: (brands.find((b) => b._id === filterBrand)?.models || []).map((m) => m._id) }
+        : {};
 
     const openCreate = () => { setEditing(null); setFormOpen(true); };
     const openEdit = (service) => { setEditing(service); setFormOpen(true); };
@@ -127,9 +150,9 @@ export default function ManageServicesScreen() {
             setServices((prev) => sortServices(prev.map((s) => (s._id === updated._id ? updated : s))));
             flash('success', 'Service updated.');
         } else {
-            const created = await serviceCatalogService.create(payload);
-            setServices((prev) => sortServices([...prev, created]));
-            flash('success', 'Service added.');
+            const result = await serviceCatalogService.create(payload);
+            setServices((prev) => sortServices([...prev, ...result.services]));
+            flash('success', result.message || 'Service added.');
         }
         setFormOpen(false);
     };
@@ -137,7 +160,7 @@ export default function ManageServicesScreen() {
     const confirmDelete = (service) => {
         showPopUp(
             'Delete this service?',
-            `"${service.name}" will be permanently removed. Invoices that already used it are not affected.`,
+            `"${service.name}"${service.brand ? ` for ${bikeLabel(service)}` : ''} will be permanently removed. Invoices that already used it are not affected.`,
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
@@ -215,9 +238,23 @@ export default function ManageServicesScreen() {
                     }
                 >
                     <Text style={{ color: C.textMuted, fontSize: 12.5, lineHeight: 18 }}>
-                        {services.length} service{services.length === 1 ? '' : 's'} · shown in priority order (lowest number first).
-                        These can be picked while creating an invoice.
+                        {visibleServices.length} service{visibleServices.length === 1 ? '' : 's'} · shown in priority order (lowest number first).
+                        Each belongs to one brand and model and can be picked while creating an invoice for that bike.
                     </Text>
+
+                    {brands.length > 0 && (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
+                            {[{ _id: '', brandName: 'All brands' }, ...brands].map((b) => {
+                                const on = filterBrand === b._id;
+                                return (
+                                    <TouchableOpacity key={b._id || 'all'} onPress={() => setFilterBrand(b._id)} activeOpacity={0.8}
+                                        style={[styles.filterChip, { borderColor: on ? C.primary : C.border, backgroundColor: on ? C.primary : C.surface }]}>
+                                        <Text style={{ fontSize: 12.5, fontWeight: on ? '800' : '600', color: on ? '#1a1a1a' : C.textPrimary }}>{b.brandName}</Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </ScrollView>
+                    )}
 
                     {!!notice && (
                         <View style={[styles.notice, {
@@ -242,14 +279,16 @@ export default function ManageServicesScreen() {
                             <Ionicons name="hammer-outline" size={40} color={C.textMuted} />
                             <Text style={[styles.errTitle, { color: C.textPrimary, marginTop: 0 }]}>No services yet</Text>
                             <Text style={{ color: C.textMuted, textAlign: 'center', lineHeight: 19 }}>
-                                Add the services you offer, with a price and approx. time, so they can be picked quickly on invoices.
+                                Pick the brands and models, then add the services you offer for them with a price and approx. time, so they can be picked quickly on invoices.
                             </Text>
                             <TouchableOpacity onPress={openCreate} style={[styles.retry, { backgroundColor: C.primary }]} activeOpacity={0.85}>
                                 <Text style={{ fontWeight: '800', color: '#1a1a1a' }}>Add the first service</Text>
                             </TouchableOpacity>
                         </View>
+                    ) : visibleServices.length === 0 ? (
+                        <Text style={{ color: C.textMuted, textAlign: 'center', paddingVertical: 24 }}>No services for this brand yet.</Text>
                     ) : (
-                        services.map((service) => (
+                        visibleServices.map((service) => (
                             <ServiceCard
                                 key={service._id}
                                 service={service}
@@ -274,6 +313,8 @@ export default function ManageServicesScreen() {
             <ServiceFormModal
                 visible={formOpen}
                 service={editing}
+                brands={brands}
+                initialTargets={initialTargets}
                 theme={theme}
                 isDark={isDark}
                 onClose={() => setFormOpen(false)}
@@ -289,6 +330,8 @@ const styles = StyleSheet.create({
     retry: { marginTop: 8, paddingHorizontal: 28, paddingVertical: 12, borderRadius: 14 },
     notice: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 12, padding: 12 },
     empty: { alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 20, padding: 28, borderStyle: 'dashed' },
+    filterChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
+    bikeRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 },
     card: { borderRadius: 20, borderWidth: 1, overflow: 'hidden' },
     cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14 },
     iconBox: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
