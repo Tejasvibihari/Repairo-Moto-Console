@@ -17,6 +17,7 @@ import RescheduleModal, { canRescheduleStatus } from '../../../components/admin/
 import FollowUpReminderCard from '../../../components/admin/order/FollowUpReminderCard';
 import OrderTripCard from '../../../components/admin/order/OrderTripCard';
 import CancelOrderModal from '../../../components/admin/order/CancelOrderModal';
+import EstimatedCostCard from '../../../components/common/EstimatedCostCard';
 import useEmployee from '../../../hooks/useEmployee';
 import useVendor from '../../../hooks/useVendor';
 import useOrder from '../../../hooks/useOrder';
@@ -1145,6 +1146,9 @@ export default function AdminOrderDetail({ route, navigation }) {
                             </View>
                         )}
                     </Card>
+
+                    {/* Estimated cost saved at booking (not the final bill) */}
+                    <EstimatedCostCard order={order} theme={theme} />
 
                     {/* Customer Information */}
                     <Card theme={theme}>

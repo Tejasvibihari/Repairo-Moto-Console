@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
     View,
     Text,
-    FlatList,
+    SectionList,
     StyleSheet,
     ActivityIndicator,
     TouchableOpacity,
@@ -19,19 +19,54 @@ import axiosClient from '../../../services/axiosClient';
 import ScreenWrapper from '../../../components/common/ScreenWrapper';
 import EmployeeOrderCard from '../../../components/employee/booking/EmployeeOrderCard';
 import TabScreenWrapper from '../../../components/common/TabScreenWrapper';
+import { getDateLabel, getDayKey } from '../../../utils/dateLabel';
 
 // ── Filter tabs ────────────────────────────────────────────────────────────────
+// Each tab maps to one or more order statuses so no order is "lost" from its tab.
 const FILTER_TABS = [
-    { key: 'all', label: 'All' },
-    { key: 'Pending', label: 'Pending' },
-    { key: 'In Progress', label: 'In Progress' },
-    { key: 'Mechanic Assigned', label: 'Assigned' },
-    { key: 'Completed', label: 'Completed' },
-    { key: 'Cancelled', label: 'Cancelled' },
+    { key: 'all', label: 'All', statuses: null },
+    { key: 'in_progress', label: 'In Progress', statuses: ['In Progress'] },
+    { key: 'assigned', label: 'Assigned', statuses: ['Mechanic Assigned', 'Mechanic Start', 'Mechanic Arrived'] },
+    { key: 'completed', label: 'Completed', statuses: ['Work Completed', 'Invoice Generated', 'Completed'] },
+    { key: 'cancelled', label: 'Cancelled', statuses: ['Cancelled'] },
 ];
 
+const matchesTab = (order, tabKey) => {
+    const tab = FILTER_TABS.find((t) => t.key === tabKey);
+    if (!tab || !tab.statuses) return true;
+    return tab.statuses.includes(order.status);
+};
+
+const getOrderDate = (o) => o.createdAt || o.updatedAt || o.preferredDate;
+
+// WhatsApp-style date chip (same look as the admin order list)
+function DateChip({ label, theme }) {
+    return (
+        <View style={chipStyles.wrap} pointerEvents="none">
+            <View
+                style={[
+                    chipStyles.chip,
+                    { backgroundColor: theme.colors.surface ?? theme.colors.surfaceLow, borderColor: theme.colors.border },
+                ]}
+            >
+                <Text style={[chipStyles.text, { color: theme.colors.textSecondary }]}>{label}</Text>
+            </View>
+        </View>
+    );
+}
+const chipStyles = StyleSheet.create({
+    wrap: { alignItems: 'center', paddingTop: 6, paddingBottom: 8 },
+    chip: {
+        paddingHorizontal: 14, paddingVertical: 5,
+        borderRadius: 12, borderWidth: StyleSheet.hairlineWidth,
+        elevation: 1,
+        shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 2, shadowOffset: { width: 0, height: 1 },
+    },
+    text: { fontSize: 11.5, fontWeight: '700', letterSpacing: 0.3 },
+});
+
 // ── Empty state ────────────────────────────────────────────────────────────────
-function EmptyState({ theme, activeFilter }) {
+function EmptyState({ theme, activeFilter, hasSearch }) {
     const fadeAnim = useRef(new Animated.Value(0)).current;
     useEffect(() => {
         Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }).start();
@@ -44,9 +79,11 @@ function EmptyState({ theme, activeFilter }) {
             </View>
             <Text style={[emptyStyles.title, { color: theme.colors.textPrimary }]}>No Orders Found</Text>
             <Text style={[emptyStyles.sub, { color: theme.colors.textMuted }]}>
-                {activeFilter === 'all'
-                    ? 'No orders have been assigned yet.'
-                    : `No "${activeFilter}" orders at the moment.`}
+                {hasSearch
+                    ? 'No orders match your search.'
+                    : activeFilter === 'all'
+                        ? 'No orders have been assigned yet.'
+                        : `No "${FILTER_TABS.find((t) => t.key === activeFilter)?.label}" orders at the moment.`}
             </Text>
         </Animated.View>
     );
@@ -120,35 +157,48 @@ export default function EmployeeOrdersScreen() {
         }
     }, [loadingMore, hasMore, page, fetchOrders]);
 
-    const filteredOrders = orders.filter((o) => {
-        const matchesFilter = activeFilter === 'all' || o.status === activeFilter;
+    // Filter (status tab + search) -> then sort by date, newest first (same as admin panel)
+    const filteredOrders = useMemo(() => {
         const q = searchQuery.toLowerCase().trim();
-        const matchesSearch = !q ||
-            o.orderId?.toLowerCase().includes(q) ||
-            o.name?.toLowerCase().includes(q) ||
-            o.contactNo?.includes(q) ||
-            o.selectedBrand?.toLowerCase().includes(q) ||
-            o.selectedModel?.toLowerCase().includes(q);
-        return matchesFilter && matchesSearch;
-    });
-    const sortedOrders = useMemo(() => {
-        const activeStatuses = new Set([
-            'Pending',
-            'In Progress',
-            'Mechanic Assigned',
-            'Mechanic Start',
-            'Mechanic Arrived',
-        ]);
-        return [...filteredOrders].sort((a, b) => {
-            const aActive = activeStatuses.has(a.status);
-            const bActive = activeStatuses.has(b.status);
-            if (aActive !== bActive) {
-                return aActive ? -1 : 1;
-            }
-            // both active or both inactive → newer updatedAt first
-            return new Date(b.updatedAt) - new Date(a.updatedAt);
+        return orders.filter((o) => {
+            if (!matchesTab(o, activeFilter)) return false;
+            if (!q) return true;
+            return (
+                o.orderId?.toLowerCase().includes(q) ||
+                o.name?.toLowerCase().includes(q) ||
+                o.contactNo?.includes(q) ||
+                o.selectedBrand?.toLowerCase().includes(q) ||
+                o.selectedModel?.toLowerCase().includes(q)
+            );
         });
-    }, [filteredOrders]);
+    }, [orders, activeFilter, searchQuery]);
+
+    const sortedOrders = useMemo(
+        () => [...filteredOrders].sort((a, b) => new Date(getOrderDate(b)) - new Date(getOrderDate(a))),
+        [filteredOrders]
+    );
+
+    // Group into sections: Today / Yesterday / weekday / 12 Oct 2026
+    const sections = useMemo(() => {
+        const out = [];
+        sortedOrders.forEach((o) => {
+            const d = getOrderDate(o);
+            const key = getDayKey(d);
+            const last = out[out.length - 1];
+            if (last && last.key === key) last.data.push(o);
+            else out.push({ key, title: getDateLabel(d), data: [o] });
+        });
+        return out;
+    }, [sortedOrders]);
+
+    // Filtering happens on the pages loaded so far. If a filter/search leaves the
+    // list nearly empty while more pages exist, keep loading so matches aren't missed.
+    const filterActive = activeFilter !== 'all' || searchQuery.trim().length > 0;
+    useEffect(() => {
+        if (filterActive && !loading && !loadingMore && !error && hasMore && filteredOrders.length < 6) {
+            fetchOrders({ pageNum: page + 1, replace: false });
+        }
+    }, [filterActive, loading, loadingMore, error, hasMore, filteredOrders.length, page, fetchOrders]);
 
     const renderCard = useCallback(({ item, index }) => (
         <EmployeeOrderCard
@@ -167,10 +217,11 @@ export default function EmployeeOrdersScreen() {
         );
     };
 
-    const countForTab = (key) => {
-        if (key === 'all') return orders.length;
-        return orders.filter((o) => o.status === key).length;
-    };
+    const countForTab = (key) => orders.filter((o) => matchesTab(o, key)).length;
+
+    const renderSectionHeader = useCallback(({ section }) => (
+        <DateChip label={section.title} theme={theme} />
+    ), [theme]);
 
     return (
         <TabScreenWrapper greeting="All Orders" showBookingIcon={false} showMenuIcon={true}>
@@ -265,16 +316,19 @@ export default function EmployeeOrdersScreen() {
                         </TouchableOpacity>
                     </View>
                 ) : (
-                    <FlatList
-                        data={sortedOrders}
+                    <SectionList
+                        sections={sections}
+                        renderSectionHeader={renderSectionHeader}
+                        stickySectionHeadersEnabled
                         keyExtractor={(item) => item._id || item.orderId}
                         renderItem={renderCard}
                         contentContainerStyle={[
                             styles.listContent,
-                            filteredOrders.length === 0 && styles.listContentEmpty,
+                            sortedOrders.length === 0 && styles.listContentEmpty,
                         ]}
                         showsVerticalScrollIndicator={false}
-                        ListEmptyComponent={<EmptyState theme={theme} activeFilter={activeFilter} />}
+                        keyboardShouldPersistTaps="handled"
+                        ListEmptyComponent={<EmptyState theme={theme} activeFilter={activeFilter} hasSearch={searchQuery.trim().length > 0} />}
                         ListFooterComponent={renderFooter}
                         onEndReached={onLoadMore}
                         onEndReachedThreshold={0.4}

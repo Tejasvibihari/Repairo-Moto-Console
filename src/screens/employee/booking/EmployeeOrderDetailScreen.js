@@ -22,6 +22,7 @@ import axiosClient from '../../../services/axiosClient';
 import PopUp from '../../../components/common/PopUp';
 import { getImageUrl } from '../../../utils/imageUtils';
 import MechanicRatingsCard from '../../../components/common/MechanicRatingCard';
+import EstimatedCostCard from '../../../components/common/EstimatedCostCard';
 import { callNumber, digitsOnly } from '../../../utils/phoneUtils';
 import useTrip from '../../../hooks/useTrip';
 import TripActionCard from '../../../components/employee/TripActionCard';
@@ -1976,6 +1977,9 @@ export default function EmployeeOrderDetail({ route, navigation }) {
                             </View>
                         )}
                     </Card>
+
+                    {/* Estimated cost saved at booking (not the final bill) — hidden for delivery staff like the other financials */}
+                    {showFinancials && <EstimatedCostCard order={order} theme={theme} />}
 
                     {/* Customer Info */}
                     <Card theme={theme}>
