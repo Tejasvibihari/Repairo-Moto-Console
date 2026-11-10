@@ -2,7 +2,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import axiosClient from '../services/axiosClient';
 
-const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10) => {
+// options.infinite = true → pages are APPENDED (infinite scroll) instead of replaced.
+// Existing callers that don't pass options keep the old page-by-page behaviour.
+const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10, options = {}) => {
+    const infinite = !!options.infinite;
     // --- Existing state ---
     const [data, setData] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -26,6 +29,8 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10) => {
     const [createError, setCreateError] = useState(null);
 
     const abortControllerRef = useRef(null);
+    const lastLoadedPageRef = useRef(0);      // last page successfully loaded
+    const skipNextEffectRef = useRef(false);  // avoid double fetch when refetch() resets page
 
     // --- Existing helper: setFilters (resets page) ---
     const setFilters = useCallback((updater) => {
@@ -33,11 +38,12 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10) => {
             const newFilters = typeof updater === 'function' ? updater(prev) : updater;
             return newFilters;
         });
+        lastLoadedPageRef.current = 0;
         setPage(1);
     }, []);
 
-    // --- Existing fetchOrders (unchanged) ---
-    const fetchOrders = useCallback(async () => {
+    // --- fetchOrders (targetPage defaults to current page) ---
+    const fetchOrders = useCallback(async (targetPage = page) => {
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
         }
@@ -49,7 +55,7 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10) => {
 
         try {
             const params = new URLSearchParams();
-            params.append('page', page);
+            params.append('page', targetPage);
             params.append('limit', limit);
 
             const STATUS_DB_MAP = {
@@ -138,16 +144,26 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10) => {
             } else if (Array.isArray(response.data)) {
                 orders = response.data;
                 paginationData = {
-                    currentPage: page,
+                    currentPage: targetPage,
                     totalPages: 1,
                     totalItems: orders.length,
                     itemsPerPage: limit,
                 };
             }
 
-            setData(orders);
+            if (infinite && targetPage > 1) {
+                // append next page, skipping anything we already have
+                setData((prev) => {
+                    const seen = new Set(prev.map((o) => String(o._id ?? o.id ?? o.orderId)));
+                    const fresh = orders.filter((o) => !seen.has(String(o._id ?? o.id ?? o.orderId)));
+                    return [...prev, ...fresh];
+                });
+            } else {
+                setData(orders);
+            }
+            lastLoadedPageRef.current = targetPage;
             setPagination({
-                currentPage: paginationData.currentPage || page,
+                currentPage: paginationData.currentPage || targetPage,
                 totalPages: paginationData.totalPages || 1,
                 totalItems: paginationData.totalItems || orders.length,
                 itemsPerPage: paginationData.itemsPerPage || limit,
@@ -159,9 +175,28 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10) => {
         } finally {
             if (!abortController.signal.aborted) setLoading(false);
         }
-    }, [page, limit, filters]);
+    }, [page, limit, filters, infinite]);
 
-    const refetch = useCallback(() => fetchOrders(), [fetchOrders]);
+    // Refetch from the top. (Ignores any arguments so it is safe as an onPress handler.)
+    const refetch = useCallback(async () => {
+        if (infinite && page !== 1) {
+            skipNextEffectRef.current = true;
+            setPage(1);
+            return fetchOrders(1);
+        }
+        return fetchOrders(page);
+    }, [fetchOrders, infinite, page]);
+
+    // Infinite scroll: load the next page (or retry the one that failed)
+    const loadMore = useCallback(() => {
+        if (!infinite || loading) return;
+        const next = lastLoadedPageRef.current + 1;
+        if (next > pagination.totalPages) return;
+        if (next === page) fetchOrders(next);   // retry after a failure
+        else setPage(next);
+    }, [infinite, loading, pagination.totalPages, page, fetchOrders]);
+
+    const hasMore = infinite && lastLoadedPageRef.current < pagination.totalPages;
 
     const changePage = useCallback((newPage) => {
         if (newPage >= 1 && newPage <= pagination.totalPages) {
@@ -287,11 +322,15 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10) => {
     const clearMutationError = useCallback(() => setMutationError(null), []);
 
     useEffect(() => {
-        fetchOrders();
+        if (skipNextEffectRef.current) {
+            skipNextEffectRef.current = false;
+            return;
+        }
+        fetchOrders(page);
         return () => {
             if (abortControllerRef.current) abortControllerRef.current.abort();
         };
-    }, [fetchOrders]);
+    }, [fetchOrders, page]);
 
     // --- Return extended object ---
     return {
@@ -303,6 +342,8 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10) => {
         refetch,
         setPage: changePage,
         setLimit: changeLimit,
+        loadMore,
+        hasMore,
         setFilters,
         filters,
         page,

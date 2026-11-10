@@ -13,6 +13,8 @@ import { LightTheme, DarkTheme } from '../../../styles/Theme';
 import ScreenWrapper from '../../../components/common/ScreenWrapper';
 import axiosClient from '../../../services/axiosClient';
 import { leadService } from '../../../services/leadService';
+import { serviceCatalogService } from '../../../services/serviceCatalogService';
+import { formatDuration, formatPrice } from '../../../utils/serviceUtils';
 import LeadPickerModal from '../../../components/admin/invoice/LeadPickerModal';
 
 const { height: SCREEN_H, width: SCREEN_W } = Dimensions.get('window');
@@ -147,12 +149,24 @@ const srS = StyleSheet.create({
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ITEM DRAWER
+// When adding a service, the saved services (Services screen) are fetched first
+// and listed with checkboxes, so several can be added at once (each becomes its
+// own line, quantity 1, at its saved price). "Other (enter manually)" lets the
+// user type any service name instead.
 // ─────────────────────────────────────────────────────────────────────────────
+
 const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
     const C = theme.colors;
     const insets = useSafeAreaInsets();
     const nameKey = type === 'part' ? 'partName' : 'serviceName';
     const isEdit = !!editItem;
+    const usesCatalog = type === 'service' && !isEdit;
+
+    const [catalog, setCatalog] = useState([]);
+    const [catalogLoading, setCatalogLoading] = useState(false);
+    const [catalogNote, setCatalogNote] = useState('');
+    const [selectedIds, setSelectedIds] = useState([]);   // ticked saved services
+    const [manual, setManual] = useState(false);            // "Other (enter manually)"
 
     const slideY = useRef(new Animated.Value(SCREEN_H)).current;
     const overlayAlpha = useRef(new Animated.Value(0)).current;
@@ -185,6 +199,7 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
                 setDiscType(editItem.discountType || 'flat');
             } else {
                 setName(''); setQty('1'); setPrice(''); setDiscAmt(''); setDiscType('flat');
+                setSelectedIds([]); setManual(false);
             }
             setMounted(true);
             Animated.parallel([
@@ -199,6 +214,65 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
             ]).start(() => setMounted(false));
         }
     }, [visible, editItem]);
+
+    // Fetch the saved services every time the "Add Service" drawer opens.
+    useEffect(() => {
+        if (!visible || !usesCatalog) return undefined;
+        let cancelled = false;
+        setCatalogLoading(true);
+        setCatalogNote('');
+        serviceCatalogService.list()
+            .then((list) => {
+                if (cancelled) return;
+                setCatalog(list);
+                // nothing saved yet -> go straight to manual entry
+                setSelectedIds([]);
+                setManual(!list.length);
+            })
+            .catch(() => {
+                if (cancelled) return;
+                setCatalog([]);
+                setCatalogNote('Saved services are not available. Enter the service manually.');
+                setSelectedIds([]);
+                setManual(true);
+            })
+            .finally(() => { if (!cancelled) setCatalogLoading(false); });
+        return () => { cancelled = true; };
+    }, [visible, usesCatalog]);
+
+    const selectedServices = catalog.filter((svc) => selectedIds.includes(svc._id));
+    const multi = usesCatalog && selectedServices.length > 1;
+    const showNameInput = !usesCatalog || manual;
+    // quantity / price / discount are edited for one line at a time
+    const showDetails = !usesCatalog || manual || selectedServices.length === 1;
+    const multiTotal = selectedServices.reduce((sum, svc) => sum + (parseFloat(svc.price) || 0), 0);
+
+    const toggleService = (svc) => {
+        setManual(false);
+        const next = selectedIds.includes(svc._id)
+            ? selectedIds.filter((id) => id !== svc._id)
+            : [...selectedIds, svc._id];
+        setSelectedIds(next);
+        if (next.length === 1) {
+            const only = catalog.find((c) => c._id === next[0]);
+            setName(only?.name || '');
+            setPrice(String(only?.price ?? ''));
+        } else {
+            setName('');
+            setPrice('');
+        }
+    };
+    const toggleManual = () => {
+        if (manual) {
+            setManual(false);
+        } else {
+            // "Other" is used on its own, so clear the ticked services
+            setManual(true);
+            setSelectedIds([]);
+        }
+        setName('');
+        setPrice('');
+    };
 
     const dragY = useRef(new Animated.Value(0)).current;
     const pan = useRef(
@@ -227,6 +301,26 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
     const hasPreview = numPrice > 0 && numQty > 0;
 
     const handleSave = () => {
+        if (usesCatalog && !manual && selectedServices.length === 0) {
+            showPopUp('Required', 'Please select at least one service, or choose "Other" to enter one manually.');
+            return;
+        }
+        // Several saved services ticked -> add each as its own line (qty 1, saved price)
+        if (multi) {
+            selectedServices.forEach((svc) => {
+                const unitPrice = parseFloat(svc.price) || 0;
+                onSave({
+                    [nameKey]: svc.name,
+                    quantity: 1,
+                    price: unitPrice,
+                    discountPrice: 0,
+                    discountType: undefined,
+                    effectivePrice: unitPrice,
+                });
+            });
+            onClose();
+            return;
+        }
         if (!name.trim()) { showPopUp('Required', `Please enter a ${type === 'part' ? 'part' : 'service'} name.`); return; }
         if (!price || numPrice <= 0) { showPopUp('Required', 'Please enter a valid price.'); return; }
         onSave({
@@ -292,20 +386,83 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
                         showsVerticalScrollIndicator={false}
                         bounces={false}
                     >
-                        <View style={dwS.fieldGroup}>
-                            <Text style={[dwS.fieldLabel, { color: C.textMuted }]}>
-                                {type === 'part' ? 'PART NAME' : 'SERVICE NAME'} *
-                            </Text>
-                            <TextInput
-                                value={name}
-                                onChangeText={setName}
-                                placeholder={type === 'part' ? 'e.g. Brake Pad, Engine Oil…' : 'e.g. Oil Change, Wheel Alignment…'}
-                                placeholderTextColor={C.textMuted + '70'}
-                                returnKeyType="next"
-                                onSubmitEditing={() => qtyRef.current?.focus()}
-                                style={[dwS.bigInput, { backgroundColor: C.surfaceLow, borderColor: C.border, color: C.textPrimary }]}
-                            />
-                        </View>
+                        {usesCatalog && (
+                            <View style={dwS.fieldGroup}>
+                                <Text style={[dwS.fieldLabel, { color: C.textMuted }]}>SELECT SERVICES * (TICK ONE OR MORE)</Text>
+                                {catalogLoading ? (
+                                    <View style={[pkS.loading, { backgroundColor: C.surfaceLow, borderColor: C.border }]}>
+                                        <ActivityIndicator size="small" color={accent} />
+                                        <Text style={{ color: C.textMuted, fontSize: 13 }}>Loading services…</Text>
+                                    </View>
+                                ) : (
+                                    <View style={[pkS.list, { borderColor: C.border, backgroundColor: C.surfaceLow }]}>
+                                        <ScrollView style={{ maxHeight: 230 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                                            {catalog.map((svc) => {
+                                                const on = selectedIds.includes(svc._id);
+                                                return (
+                                                    <TouchableOpacity
+                                                        key={svc._id}
+                                                        onPress={() => toggleService(svc)}
+                                                        activeOpacity={0.8}
+                                                        style={[pkS.row, { borderBottomColor: C.border, backgroundColor: on ? accent + '22' : 'transparent' }]}
+                                                    >
+                                                        <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={on ? accent : C.textMuted} />
+                                                        <View style={{ flex: 1 }}>
+                                                            <Text style={{ color: C.textPrimary, fontWeight: '700', fontSize: 14 }} numberOfLines={2}>{svc.name}</Text>
+                                                            <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 1 }} numberOfLines={1}>
+                                                                Approx. {formatDuration(svc.estimatedMinutes)}
+                                                            </Text>
+                                                        </View>
+                                                        <Text style={{ color: C.textPrimary, fontWeight: '800', fontSize: 14 }}>{formatPrice(svc.price)}</Text>
+                                                    </TouchableOpacity>
+                                                );
+                                            })}
+                                            <TouchableOpacity
+                                                onPress={toggleManual}
+                                                activeOpacity={0.8}
+                                                style={[pkS.row, { borderBottomWidth: 0, backgroundColor: manual ? accent + '22' : 'transparent' }]}
+                                            >
+                                                <Ionicons name={manual ? 'checkbox' : 'square-outline'} size={22} color={manual ? accent : C.textMuted} />
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={{ color: C.textPrimary, fontWeight: '700', fontSize: 14 }}>Other (enter manually)</Text>
+                                                    <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 1 }}>Type your own service name and price</Text>
+                                                </View>
+                                                <Ionicons name="create-outline" size={18} color={C.textMuted} />
+                                            </TouchableOpacity>
+                                        </ScrollView>
+                                    </View>
+                                )}
+                                {multi && (
+                                    <View style={[pkS.multiBox, { backgroundColor: accent + '18', borderColor: accent + '40' }]}>
+                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                                            <Text style={{ color: C.textPrimary, fontWeight: '800', fontSize: 13 }}>{selectedServices.length} services selected</Text>
+                                            <Text style={{ color: C.textPrimary, fontWeight: '800', fontSize: 13 }}>{formatPrice(multiTotal)}</Text>
+                                        </View>
+                                        <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 4 }}>
+                                            Each is added as a separate line (quantity 1). Edit a line afterwards to change its quantity or add a discount.
+                                        </Text>
+                                    </View>
+                                )}
+                                {!!catalogNote && <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 6 }}>{catalogNote}</Text>}
+                            </View>
+                        )}
+                        {showNameInput && (
+                            <View style={dwS.fieldGroup}>
+                                <Text style={[dwS.fieldLabel, { color: C.textMuted }]}>
+                                    {type === 'part' ? 'PART NAME' : 'SERVICE NAME'} *
+                                </Text>
+                                <TextInput
+                                    value={name}
+                                    onChangeText={setName}
+                                    placeholder={type === 'part' ? 'e.g. Brake Pad, Engine Oil…' : 'e.g. Oil Change, Wheel Alignment…'}
+                                    placeholderTextColor={C.textMuted + '70'}
+                                    returnKeyType="next"
+                                    onSubmitEditing={() => qtyRef.current?.focus()}
+                                    style={[dwS.bigInput, { backgroundColor: C.surfaceLow, borderColor: C.border, color: C.textPrimary }]}
+                                />
+                            </View>
+                        )}
+                        {showDetails && (<>
                         <View style={dwS.twoCol}>
                             <View style={dwS.col}>
                                 <Text style={[dwS.fieldLabel, { color: C.textMuted }]}>QUANTITY</Text>
@@ -427,14 +584,16 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme }) => {
                                 </View>
                             </View>
                         )}
+                        </>)}
                         <View style={{ height: 8 }} />
                     </ScrollView>
                     <View style={[dwS.saveWrap, { borderTopColor: C.border, backgroundColor: C.surface }]}>
                         <TouchableOpacity onPress={handleSave} style={[dwS.saveBtn, { backgroundColor: accent }]} activeOpacity={0.85}>
                             <Ionicons name={isEdit ? 'checkmark-done' : 'add-circle'} size={20} color="#1a1a1a" />
                             <Text style={dwS.saveBtnText}>
-                                {isEdit ? 'Update' : 'Add'} {type === 'part' ? 'Part' : 'Service'}
-                                {hasPreview ? `  ·  ₹${lineTotal.toFixed(0)}` : ''}
+                                {multi
+                                    ? `Add ${selectedServices.length} Services  ·  ₹${multiTotal.toFixed(0)}`
+                                    : `${isEdit ? 'Update' : 'Add'} ${type === 'part' ? 'Part' : 'Service'}${hasPreview ? `  ·  ₹${lineTotal.toFixed(0)}` : ''}`}
                             </Text>
                         </TouchableOpacity>
                     </View>
@@ -498,6 +657,13 @@ const dwS = StyleSheet.create({
     saveWrap: { paddingHorizontal: 20, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
     saveBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 16, borderRadius: 16 },
     saveBtnText: { fontSize: 15, fontWeight: '900', color: '#1a1a1a', letterSpacing: 0.2 },
+});
+
+const pkS = StyleSheet.create({
+    loading: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, borderWidth: 1.5, padding: 14 },
+    list: { borderRadius: 14, borderWidth: 1.5, overflow: 'hidden' },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: StyleSheet.hairlineWidth },
+    multiBox: { borderRadius: 12, borderWidth: 1.5, padding: 12, marginTop: 10 },
 });
 
 // ─── Discount type chips (bill-level) ────────────────────────────────────────

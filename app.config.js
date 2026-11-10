@@ -8,7 +8,7 @@ export default ({ config }) => {
     ...config,
     "name": "Console Repairo Moto",
     "slug": "repairo-moto-console",
-    version: "2.0.1",
+    version: "2.0.2",
     orientation: "portrait",
     icon: "./assets/console.png",
     userInterfaceStyle: "automatic",
@@ -63,7 +63,7 @@ export default ({ config }) => {
         "FOREGROUND_SERVICE_LOCATION",
         "POST_NOTIFICATIONS",
       ],
-      versionCode: 7,
+      versionCode: 8,
       googleServicesFile: "./google-services.json",
       config: {
         googleMaps: {

@@ -43,6 +43,7 @@ import CreateInoviceScreen from '../screens/admin/invoice/CreateInoviceScreen';
 import InvoiceScreen from '../screens/admin/invoice/InvoiceScreen';
 import ShopStatusScreen from '../screens/admin/settings/ShopStatusScreen';
 import BookingSlotsScreen from '../screens/admin/settings/BookingSlotsScreen';
+import ManageServicesScreen from '../screens/admin/settings/ManageServicesScreen';
 import LiveMechanicsScreen from '../screens/admin/tracking/LiveMechanicsScreen';
 import AdminCouponNavigator from './AdminCouponNavigator';
 import AdminLeadNavigator from './AdminLeadNavigator';
@@ -95,6 +96,7 @@ const getDrawerConfig = (role, user) => {
             { name: 'StaffOverview', label: 'Staff Overview', icon: 'stats-chart-outline', iconActive: 'stats-chart', lib: 'ion' },
             { name: 'ShopStatus', label: 'Shop Status', icon: 'storefront-outline', iconActive: 'storefront', lib: 'ion' },
             { name: 'BookingSlots', label: 'Booking Slots', icon: 'time-outline', iconActive: 'time', lib: 'ion' },
+            { name: 'ManageServices', label: 'Services', icon: 'hammer-outline', iconActive: 'hammer', lib: 'ion' },
             { section: 'Settings', name: 'AttendanceSettings', label: 'Attendance Alerts', icon: 'finger-print-outline', iconActive: 'finger-print', lib: 'ion' },
             { name: 'WhatsAppAlerts', label: 'WhatsApp Alerts', icon: 'logo-whatsapp', iconActive: 'logo-whatsapp', lib: 'ion' },
             { name: 'AdminReferrals', label: 'Referral Wallets', icon: 'gift-outline', iconActive: 'gift', lib: 'ion' },
@@ -473,6 +475,7 @@ export default function DrawerNavigator() {
             <Drawer.Screen name="AdminSettings" component={AdminSettingsScreen} />
             <Drawer.Screen name="ShopStatus" component={ShopStatusScreen} />
             <Drawer.Screen name="BookingSlots" component={BookingSlotsScreen} />
+            <Drawer.Screen name="ManageServices" component={ManageServicesScreen} />
             <Drawer.Screen name="AttendanceSettings" component={AttendanceSettingsScreen} />
             <Drawer.Screen name="WhatsAppAlerts" component={WhatsAppAlertsScreen} />
             <Drawer.Screen name="AdminReferrals" component={AdminReferralScreen} />

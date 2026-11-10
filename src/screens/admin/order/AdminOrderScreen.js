@@ -4,7 +4,7 @@ import {
     View,
     Text,
     StyleSheet,
-    FlatList,
+    SectionList,
     TextInput,
     TouchableOpacity,
     ActivityIndicator,
@@ -21,6 +21,7 @@ import TabScreenWrapper from '../../../components/common/TabScreenWrapper';
 import AdminOrderCard from '../../../components/admin/order/AdminOrderCard';
 import AdminOrderFilterSheet, { activeFilterCount } from '../../../components/admin/order/AdminOrderFilterSheet';
 import useOrder from '../../../hooks/useOrder';
+import { getDateLabel, getDayKey } from '../../../utils/dateLabel';
 import { LightTheme, DarkTheme } from '../../../styles/Theme';
 
 // ─── Status filter pills ──────────────────────────────────────────────────────
@@ -237,42 +238,28 @@ const stateStyles = StyleSheet.create({
     retryLabel: { fontSize: 13, fontWeight: '700', color: '#1a1a1a' },
 });
 
-// ─── Pagination bar ───────────────────────────────────────────────────────────
-const PaginationBar = ({ pagination, onChangePage, theme }) => {
-    const { currentPage, totalPages } = pagination;
-    if (totalPages <= 1) return null;
-    return (
-        <View style={[pgStyles.bar, { borderTopColor: theme.colors.border }]}>
-            <TouchableOpacity
-                onPress={() => onChangePage(currentPage - 1)}
-                disabled={currentPage <= 1}
-                style={[pgStyles.btn, { borderColor: theme.colors.border, opacity: currentPage <= 1 ? 0.35 : 1 }]}
-                activeOpacity={0.75}
-            >
-                <Ionicons name="chevron-back" size={16} color={theme.colors.textSecondary} />
-            </TouchableOpacity>
-            <Text style={[pgStyles.label, { color: theme.colors.textSecondary }]}>
-                <Text style={{ fontWeight: '800', color: theme.colors.textPrimary }}>{currentPage}</Text>
-                {' / '}{totalPages}
-            </Text>
-            <TouchableOpacity
-                onPress={() => onChangePage(currentPage + 1)}
-                disabled={currentPage >= totalPages}
-                style={[pgStyles.btn, { borderColor: theme.colors.border, opacity: currentPage >= totalPages ? 0.35 : 1 }]}
-                activeOpacity={0.75}
-            >
-                <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
-            </TouchableOpacity>
+// ─── WhatsApp-style date chip (sticky section header) ─────────────────────────
+const DateChip = ({ label, theme }) => (
+    <View style={chipStyles.wrap} pointerEvents="none">
+        <View
+            style={[
+                chipStyles.chip,
+                { backgroundColor: theme.colors.surface ?? theme.colors.surfaceLow, borderColor: theme.colors.border },
+            ]}
+        >
+            <Text style={[chipStyles.text, { color: theme.colors.textSecondary }]}>{label}</Text>
         </View>
-    );
-};
-const pgStyles = StyleSheet.create({
-    bar: {
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-        gap: 16, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth,
+    </View>
+);
+const chipStyles = StyleSheet.create({
+    wrap: { alignItems: 'center', paddingTop: 6, paddingBottom: 8 },
+    chip: {
+        paddingHorizontal: 14, paddingVertical: 5,
+        borderRadius: 12, borderWidth: StyleSheet.hairlineWidth,
+        elevation: 1,
+        shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 2, shadowOffset: { width: 0, height: 1 },
     },
-    btn: { width: 36, height: 36, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-    label: { fontSize: 13, letterSpacing: 0.2 },
+    text: { fontSize: 11.5, fontWeight: '700', letterSpacing: 0.3 },
 });
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
@@ -293,31 +280,42 @@ const AdminOrderScreen = () => {
         pagination,
         filters,
         setFilters,
-        setPage,
+        loadMore,
+        hasMore,
         refetch,
-    } = useOrder({}, 1, 10);
+    } = useOrder({}, 1, 10, { infinite: true });
 
-    // ✅ Sort orders: active statuses first, then by updatedAt desc
+    // Orders sorted by date (createdAt). Direction follows the "Sort by" filter
+    // ('date_asc' = oldest first, otherwise newest first).
+    const dateSortActive = !filters?.sortBy || filters.sortBy === 'date_desc' || filters.sortBy === 'date_asc';
+    const ascending = filters?.sortBy === 'date_asc';
+
+    const getOrderDate = (o) => o.createdAt || o.updatedAt || o.preferredDate;
+
     const sortedData = useMemo(() => {
-        const activeStatuses = new Set([
-            'pending',
-            'mechanic assigned',
-            'mechanic arrived',
-            'in progress',
-            'work completed',
-            'invoice generated',
-        ]);
-        return [...data].sort((a, b) => {
-            const aStatus = (a.status || '').toLowerCase();
-            const bStatus = (b.status || '').toLowerCase();
-            const aActive = activeStatuses.has(aStatus);
-            const bActive = activeStatuses.has(bStatus);
-            if (aActive !== bActive) {
-                return aActive ? -1 : 1;
+        if (!dateSortActive) return data; // status / amount sort → keep backend order
+        const dir = ascending ? 1 : -1;
+        return [...data].sort(
+            (a, b) => dir * (new Date(getOrderDate(a)) - new Date(getOrderDate(b)))
+        );
+    }, [data, dateSortActive, ascending]);
+
+    // Group into sections: Today / Yesterday / weekday / 12 Oct 2026
+    const sections = useMemo(() => {
+        if (!dateSortActive) return [{ key: 'all', title: null, data: sortedData }];
+        const out = [];
+        sortedData.forEach((o) => {
+            const d = getOrderDate(o);
+            const key = getDayKey(d);
+            const last = out[out.length - 1];
+            if (last && last.key === key) {
+                last.data.push(o);
+            } else {
+                out.push({ key, title: getDateLabel(d), data: [o] });
             }
-            return new Date(b.updatedAt) - new Date(a.updatedAt);
         });
-    }, [data]);
+        return out;
+    }, [sortedData, dateSortActive]);
 
     const filterBadgeCount = activeFilterCount(filters);
     const handleRefresh = useCallback(async () => {
@@ -348,6 +346,10 @@ const AdminOrderScreen = () => {
         setStatusPill(newFilters.status ?? '');
         setShowFilter(false);
     }, [searchQuery, setFilters]);
+
+    const renderSectionHeader = useCallback(({ section }) => (
+        section.title ? <DateChip label={section.title} theme={theme} /> : null
+    ), [theme]);
 
     const renderItem = useCallback(({ item, index }) => (
         <AdminOrderCard
@@ -399,8 +401,12 @@ const AdminOrderScreen = () => {
                             />
                         </View>
                     ) : (
-                        <FlatList
-                            data={sortedData}  // ✅ Use sorted orders
+                        <SectionList
+                            sections={sections}
+                            renderSectionHeader={renderSectionHeader}
+                            stickySectionHeadersEnabled
+                            onEndReached={() => { if (hasMore && !error) loadMore(); }}
+                            onEndReachedThreshold={0.4}
                             renderItem={renderItem}
                             keyExtractor={(item) => String(item._id ?? item.id ?? item.orderId)}
                             refreshControl={
@@ -430,11 +436,18 @@ const AdminOrderScreen = () => {
                                             style={{ paddingVertical: 16 }}
                                         />
                                     )}
-                                    <PaginationBar
-                                        pagination={pagination}
-                                        onChangePage={setPage}
-                                        theme={theme}
-                                    />
+                                    {error && sortedData.length > 0 && (
+                                        <TouchableOpacity onPress={loadMore} style={{ alignItems: 'center', paddingVertical: 14 }}>
+                                            <Text style={{ color: theme.colors.primary, fontWeight: '700', fontSize: 13 }}>
+                                                Couldn't load more — tap to retry
+                                            </Text>
+                                        </TouchableOpacity>
+                                    )}
+                                    {!hasMore && sortedData.length > 0 && !loading && (
+                                        <Text style={{ textAlign: 'center', color: theme.colors.textMuted, fontSize: 12, paddingVertical: 14 }}>
+                                            You've reached the end
+                                        </Text>
+                                    )}
                                     <View style={{ height: 100 }} />
                                 </>
                             }
