@@ -854,6 +854,15 @@ export default function CreateInvoiceScreen({ navigation, route }) {
     const [customer, setCustomer] = useState({ name: '', email: '', contactNo: '', address: '', city: '' });
     const [business, setBusiness] = useState({ gstin: '', businessName: '', businessAddress: '', businessCity: '', businessState: '', businessPincode: '' });
     const [vehicle, setVehicle] = useState({ brand: '', model: '', modelName: '', cc: '', bs: '' });
+    const [mechanic, setMechanic] = useState({ id: null, name: '', phone: '' });
+    const [mechanics, setMechanics] = useState([]);          // from the database
+    const [mechanicsLoading, setMechanicsLoading] = useState(true);
+    useEffect(() => {
+        axiosClient.get('/api/manual-invoices/mechanics')
+            .then((res) => setMechanics(res.data?.mechanics || []))
+            .catch(() => setMechanics([]))
+            .finally(() => setMechanicsLoading(false));
+    }, []);
 
     // Brands and their models come from the database (/api/admin/brands/getbrands).
     const [brands, setBrands] = useState([]);
@@ -929,6 +938,13 @@ export default function CreateInvoiceScreen({ navigation, route }) {
             modelName: veh.modelName || '',
             cc: veh.cc || '',
             bs: veh.bs || '',
+        });
+
+        // Mechanic
+        setMechanic({
+            id: existingInvoice.mechanic?.id || null,
+            name: existingInvoice.mechanic?.name || '',
+            phone: existingInvoice.mechanic?.phone || '',
         });
 
         // Parts & Services
@@ -1031,6 +1047,7 @@ export default function CreateInvoiceScreen({ navigation, route }) {
         setCustomer({ name: '', email: '', contactNo: '', address: '', city: '' });
         setBusiness({ gstin: '', businessName: '', businessAddress: '', businessCity: '', businessState: '', businessPincode: '' });
         setVehicle({ brand: '', model: '', modelName: '', cc: '', bs: '' });
+        setMechanic({ id: null, name: '', phone: '' });
         setParts([]);
         setServices([]);
         setDiscount('');
@@ -1112,6 +1129,8 @@ export default function CreateInvoiceScreen({ navigation, route }) {
                     cc: vehicle.cc.trim() || undefined,
                     bs: vehicle.bs.trim() || undefined,
                 },
+                // sent even when empty, so clearing the name while editing really clears it
+                mechanic: { id: mechanic.id || null, name: mechanic.name.trim(), phone: mechanic.phone.trim() },
                 partsUsed: parts,
                 serviceProvided: services,
                 total: {
@@ -1304,6 +1323,21 @@ export default function CreateInvoiceScreen({ navigation, route }) {
                         <Field label="CC" value={vehicle.cc} onChangeText={v => setVehicle(p => ({ ...p, cc: v }))} keyboardType="numeric" theme={theme} half />
                     </Row>
                     <Field label="BS (e.g. BS6)" value={vehicle.bs} onChangeText={v => setVehicle(p => ({ ...p, bs: v }))} theme={theme} half />
+                </SectionCard>
+
+                {/* Mechanic */}
+                <SectionCard title="Mechanic" icon="person-outline" theme={theme}>
+                    <VehiclePickerField
+                        label="Mechanic" value={mechanic.name} placeholder="Select mechanic" theme={theme}
+                        loading={mechanicsLoading}
+                        options={mechanics.map((m) => ({ id: m._id, label: m.name, phone: m.phone }))}
+                        onSelect={(o) => setMechanic(o ? { id: o.id, name: o.label, phone: o.phone || '' } : { id: null, name: '', phone: '' })}
+                    />
+                    {!!mechanic.name && (
+                        <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: -2 }}>
+                            {mechanic.phone ? `Contact: ${mechanic.phone}` : 'No phone number on file for this mechanic.'}
+                        </Text>
+                    )}
                 </SectionCard>
 
                 {/* Parts */}

@@ -37,13 +37,29 @@ export const BANK_DETAILS = {
 };
 
 // ── Pagination ──────────────────────────────────────────────────────────────
-// Rows are a fixed height, so every page has exactly the same layout.
-//   ROWS_PER_PAGE      : item rows on a normal (non-last) page
-//   ROWS_ON_LAST_PAGE  : item rows on the last page (it also holds the totals)
+// Rows are a fixed height, so every page has exactly the same layout. How many
+// rows fit is worked out from the space left on the page (measured on the A4
+// layout below), not hard-coded, so the page is actually filled:
+//   ROWS_PER_PAGE            : item rows on a normal (non-last) page
+//   lastPageRows(summaryRows): item rows on the last page - it also holds the
+//                              totals block, which grows with the number of
+//                              summary lines (discount, tax, coupon ...)
 // A long item name that wraps onto 2 / 3 lines counts as 2 / 3 rows.
-export const ROWS_PER_PAGE = 16;
-export const ROWS_ON_LAST_PAGE = 8;
 const ROW_HEIGHT_PX = 28;
+const CONTENT_PX = 610;       // height of the item area (page minus header, boxes, footer)
+const TABLE_CHROME_PX = 32;   // table top margin + header row
+const SAFETY_PX = 36;         // slack for wrapped customer / address lines in the boxes
+const TOTAL_ROW_PX = 28;      // the "Total" row under the table (last page only)
+const TOTALS_GAP_PX = 10;     // gap between the table and the totals block
+const SUMMARY_LINE_PX = 21;   // one line of the totals block
+const SUMMARY_FINAL_PX = 31;  // the bold "Amount Due / Total Paid" line
+
+export const ROWS_PER_PAGE = Math.floor((CONTENT_PX - TABLE_CHROME_PX - SAFETY_PX) / ROW_HEIGHT_PX);
+export const lastPageRows = (summaryRows = 2) => {
+    const summaryPx = Math.max(summaryRows - 1, 0) * SUMMARY_LINE_PX + SUMMARY_FINAL_PX;
+    const free = CONTENT_PX - TABLE_CHROME_PX - SAFETY_PX - TOTAL_ROW_PX - TOTALS_GAP_PX - summaryPx;
+    return Math.max(Math.floor(free / ROW_HEIGHT_PX), 4);
+};
 // When an invoice spills onto another page, carry at least this many rows over
 // so the last page is never a lonely single row.
 const MIN_ROWS_CARRIED = 3;
@@ -128,15 +144,15 @@ const rowWeight = (name) => {
 
 /**
  * Splits items into pages. Non-last pages hold up to ROWS_PER_PAGE rows; the
- * last page holds up to ROWS_ON_LAST_PAGE rows (it also carries the totals).
+ * last page holds up to `lastRows` rows (it also carries the totals).
  * Always returns at least one page.
  */
-export function paginateItems(items) {
+export function paginateItems(items, lastRows = lastPageRows()) {
     const pages = [];
     let rest = items.map((it) => ({ it, w: rowWeight(it.name) }));
     const weightOf = (arr) => arr.reduce((a, x) => a + x.w, 0);
 
-    while (weightOf(rest) > ROWS_ON_LAST_PAGE) {
+    while (weightOf(rest) > lastRows) {
         const page = [];
         let used = 0;
         // Keep a few rows back for the next page so it is never "totals only" / one orphan row.
@@ -152,6 +168,22 @@ export function paginateItems(items) {
     return pages.map((p) => p.map((x) => x.it));
 }
 
+// Number of lines in the totals block (decides how many item rows fit on the last page).
+// Mirrors the rows buildInvoiceHTML() prints.
+export function summaryRowCount(invoice = {}, order = {}) {
+    const t = invoice?.total ?? {};
+    const pd = invoice?.paymentDetails ?? {};
+    const settled = safeNum(t.totalAmountPaid ?? pd.totalSettled ?? pd.amountPaid);
+    const showTax = safeNum(t.sgst) > 0 || safeNum(t.cgst) > 0 || safeNum(t.sgstRate) > 0 || safeNum(t.cgstRate) > 0;
+    return 2 // subtotal + final line
+        + (safeNum(t.discount) > 0 ? 1 : 0)
+        + (safeNum(t.couponDiscount) > 0 ? 1 : 0)
+        + (safeNum(t.referralDiscount) > 0 ? 1 : 0)
+        + (showTax ? 2 : 0)
+        + (safeNum(t.walletAmountUsed ?? pd.walletAmountUsed) > 0 ? 1 : 0)
+        + (getAmountDue(invoice, order) > 0 && settled > 0 ? 1 : 0);
+}
+
 // ── Mechanic info (max 2 shown) ──────────────────────────────────────────────
 // `order.mechanicIds` : [{ firstName, lastName, phone }]  (populated objects, preferred)
 // `order.assignedMechanics` : ["Imtiyaz Ahmad"]            (names only, legacy fallback)
@@ -160,6 +192,14 @@ const MAX_MECHANICS_SHOWN = 2;
 function getMechanic(order) {
     let name = '—';
     let phone = '—';
+    // Manual invoices: the mechanic is typed in while creating the invoice.
+    const typed = order?.mechanic;
+    if (typed && typeof typed === 'object' && String(typed.name ?? '').trim()) {
+        return {
+            name: String(typed.name).replace(/\s+/g, ' ').trim(),
+            phone: String(typed.phone ?? '').trim() || '—',
+        };
+    }
     const populated = (Array.isArray(order?.mechanicIds) ? order.mechanicIds : [])
         .filter((m) => m && typeof m === 'object')
         .slice(0, MAX_MECHANICS_SHOWN);
@@ -190,12 +230,12 @@ function css(pageW, pageH, screenPreview) {
   :root { --pw: ${pageW}; --ph: ${pageH}; }
   @page { size: ${pageW} ${pageH}; margin: 0; }
   html, body { margin: 0; padding: 0; background: #fff; }
-  body { font-family: Helvetica, Arial, sans-serif; color: #1a1a1a; font-size: 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: Helvetica, Arial, sans-serif; color: #1a1a1a; font-size: 13px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
   .page {
     width: var(--pw);
     height: calc(var(--ph) - 1px);
-    padding: 26px 32px 22px;
+    padding: 20px 26px 18px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -207,23 +247,23 @@ function css(pageW, pageH, screenPreview) {
   .content { flex: 1; min-height: 0; }
 
   .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #1a1a1a; padding-bottom: 8px; margin-bottom: 8px; gap: 16px; }
-  .company-name { font-size: 20px; font-weight: 800; color: #e2a731; letter-spacing: 0.5px; }
-  .company-legal { font-size: 10.5px; color: #666; font-weight: 600; margin-top: 1px; letter-spacing: 0.3px; }
-  .company-line { font-size: 10.5px; color: #444; margin-top: 2px; }
+  .company-name { font-size: 24px; font-weight: 800; color: #e2a731; letter-spacing: 0.5px; }
+  .company-legal { font-size: 12px; color: #666; font-weight: 600; margin-top: 1px; letter-spacing: 0.3px; }
+  .company-line { font-size: 11.5px; color: #444; margin-top: 2px; }
   .header-logo { width: 58px; height: 58px; object-fit: contain; flex-shrink: 0; }
 
   .title-row { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 10px; }
-  .title { flex: 1; text-align: center; font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: 2px; padding-left: 70px; }
-  .pageno { width: 70px; text-align: right; font-size: 10px; color: #888; }
+  .title { flex: 1; text-align: center; font-size: 16px; font-weight: 800; text-transform: uppercase; letter-spacing: 2px; padding-left: 70px; }
+  .pageno { width: 70px; text-align: right; font-size: 11px; color: #888; }
 
   .box-row { display: flex; gap: 10px; margin-bottom: 8px; }
   .box { flex: 1; border: 1px solid #ccc; border-radius: 6px; padding: 7px 10px; min-height: 78px; }
-  .box h4 { margin: 0 0 4px; font-size: 9.5px; letter-spacing: 1px; color: #888; text-transform: uppercase; }
-  .box p { margin: 1px 0; font-size: 11.5px; }
+  .box h4 { margin: 0 0 4px; font-size: 10.5px; letter-spacing: 1px; color: #888; text-transform: uppercase; }
+  .box p { margin: 1px 0; font-size: 12.5px; }
 
   table.items { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 4px; }
-  table.items th, table.items td { border: 1px solid #ccc; padding: 0 8px; font-size: 11.5px; line-height: 1.25; overflow: hidden; vertical-align: middle; }
-  table.items th { background: #fff4e0; text-transform: uppercase; font-size: 9.5px; letter-spacing: 0.5px; color: #663c00; height: 26px; }
+  table.items th, table.items td { border: 1px solid #ccc; padding: 0 8px; font-size: 12.5px; line-height: 1.25; overflow: hidden; vertical-align: middle; }
+  table.items th { background: #fff4e0; text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.5px; color: #663c00; height: 28px; }
   table.items td.c, table.items th.c { text-align: center; }
   table.items td.r, table.items th.r { text-align: right; }
   table.items tr.fill td { border-top: none; border-bottom: none; }
@@ -231,21 +271,21 @@ function css(pageW, pageH, screenPreview) {
   table.items tfoot td { font-weight: 700; background: #f8f5ef; height: ${ROW_HEIGHT_PX}px; }
 
   .totals-row { display: flex; gap: 14px; align-items: flex-start; margin-top: 10px; }
-  .words { flex: 1; font-size: 11.5px; padding-top: 4px; }
-  .words b { display: block; margin-bottom: 2px; color: #888; font-size: 9.5px; letter-spacing: 1px; text-transform: uppercase; }
+  .words { flex: 1; font-size: 12.5px; padding-top: 4px; }
+  .words b { display: block; margin-bottom: 2px; color: #888; font-size: 10.5px; letter-spacing: 1px; text-transform: uppercase; }
   table.summary { width: 290px; border-collapse: collapse; }
-  table.summary td { border: none; padding: 3px 0; font-size: 11.5px; }
+  table.summary td { border: none; padding: 3px 0; font-size: 12.5px; }
   table.summary td.r { text-align: right; }
-  table.summary tr.final td { border-top: 2px solid #1a1a1a; padding-top: 6px; font-size: 14px; font-weight: 800; color: #2ECC9A; }
+  table.summary tr.final td { border-top: 2px solid #1a1a1a; padding-top: 6px; font-size: 15px; font-weight: 800; color: #2ECC9A; }
   table.summary tr.due td { color: #d9534f; }
 
   /* ── Footer: repeated on every page ── */
   .bottom { margin-top: 8px; }
   .pay-row { display: flex; gap: 10px; align-items: stretch; }
   .bank { flex: 1; border: 1px solid #ccc; border-radius: 6px; padding: 6px 10px; }
-  .bank h4 { margin: 0 0 3px; font-size: 9.5px; letter-spacing: 1px; color: #888; text-transform: uppercase; }
+  .bank h4 { margin: 0 0 3px; font-size: 10.5px; letter-spacing: 1px; color: #888; text-transform: uppercase; }
   .bank-grid { display: flex; flex-wrap: wrap; }
-  .bank-grid div { width: 50%; font-size: 10px; line-height: 1.55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bank-grid div { width: 50%; font-size: 11px; line-height: 1.55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bank-grid b { color: #555; }
   .qr-box { width: 92px; border: 1px solid #ccc; border-radius: 6px; padding: 4px; text-align: center; }
   .qr-box svg { width: 62px; height: 62px; }
@@ -253,10 +293,10 @@ function css(pageW, pageH, screenPreview) {
   .qr-na { width: 62px; height: 62px; margin: 0 auto; border: 1px dashed #ccc; font-size: 8px; color: #999; display: flex; align-items: center; justify-content: center; }
 
   .sign-row { margin-top: 8px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
-  .declaration { font-size: 9px; color: #999; flex: 1; }
-  .sign { text-align: center; font-size: 10.5px; }
+  .declaration { font-size: 10px; color: #999; flex: 1; }
+  .sign { text-align: center; font-size: 11.5px; }
   .sign .line { margin-top: 24px; border-top: 1px solid #444; width: 160px; padding-top: 3px; }
-  .disclaimer { font-size: 9px; color: #999; margin-top: 6px; text-align: center; }
+  .disclaimer { font-size: 10px; color: #999; margin-top: 6px; text-align: center; }
 ${screenPreview ? `
   @media screen {
     body { background: #e5e7eb; padding: 12px 0; }
@@ -333,7 +373,8 @@ export function buildInvoiceHTML(invoice = {}, order = {}, opts = {}) {
     const vehicleSub = [vd.cc ? `${vd.cc} cc` : '', vd.bs || ''].filter(Boolean).join(' · ');
 
     // ── Pages ──────────────────────────────────────────────────────────────
-    const pages = paginateItems(items);
+    const lastRows = lastPageRows(summaryRowCount(invoice, order));
+    const pages = paginateItems(items, lastRows);
     const totalPages = pages.length;
     let serial = 0;
 
@@ -420,7 +461,7 @@ export function buildInvoiceHTML(invoice = {}, order = {}, opts = {}) {
 
     const pageHtml = pages.map((pageItems, pi) => {
         const isLast = pi === totalPages - 1;
-        const capacity = isLast ? ROWS_ON_LAST_PAGE : ROWS_PER_PAGE;
+        const capacity = isLast ? lastRows : ROWS_PER_PAGE;
 
         let used = 0;
         const rows = pageItems.map((it) => {
@@ -510,7 +551,7 @@ export function getPageCount(invoice = {}) {
         ...(invoice.serviceProvided || []).map((s) => ({ name: s.serviceName })),
         ...(invoice.partsUsed || []).map((p) => ({ name: p.partName })),
     ];
-    return paginateItems(items).length;
+    return paginateItems(items, lastPageRows(summaryRowCount(invoice, {}))).length;
 }
 
 /**
