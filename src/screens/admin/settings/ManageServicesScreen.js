@@ -25,6 +25,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LightTheme, DarkTheme } from '../../../styles/Theme';
 import TabScreenWrapper from '../../../components/common/TabScreenWrapper';
 import ServiceFormModal from '../../../components/admin/services/ServiceFormModal';
+import RichText from '../../../components/common/RichText';
 import ServiceFilterSheet from '../../../components/admin/services/ServiceFilterSheet';
 import { showPopUp } from '../../../utils/popupService';
 import { selectUserRole } from '../../../store/slices/authSlice';
@@ -58,7 +59,7 @@ function ServiceCard({ service, theme, busy, onEdit, onDelete }) {
                         </View>
                     )}
                     {!!service.description && (
-                        <Text style={{ color: C.textMuted, fontSize: 12, marginTop: 2 }} numberOfLines={2}>{service.description}</Text>
+                        <RichText html={service.description} style={{ color: C.textMuted, fontSize: 12, marginTop: 2 }} numberOfLines={3} />
                     )}
                     <View style={styles.metaRow}>
                         <View style={[styles.tag, { backgroundColor: `${C.primary}1F`, borderColor: `${C.primary}55` }]}>

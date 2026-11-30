@@ -15,6 +15,8 @@ import {
     ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import RichText from '../../common/RichText';
+import { hasHtml } from '../../../utils/richText';
 import { getServiceApiError } from '../../../services/serviceCatalogService';
 import { formatDuration, validateServiceForm, validateBikeSelection, countTargets, MAX_NAME, MAX_DESCRIPTION } from '../../../utils/serviceUtils';
 
@@ -229,6 +231,12 @@ export default function ServiceFormModal({ visible, service, brands = [], initia
                                 placeholderTextColor={C.textMuted}
                                 style={[inputStyle, { minHeight: 80 }]}
                             />
+                            {hasHtml(description) && (
+                                <View style={[s.preview, { borderColor: C.border, backgroundColor: C.surface }]}>
+                                    <Text style={{ color: C.textMuted, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.6, marginBottom: 4 }}>PREVIEW</Text>
+                                    <RichText html={description} style={{ color: C.textPrimary, fontSize: 13, lineHeight: 19 }} />
+                                </View>
+                            )}
 
                             <View style={s.twoCol}>
                                 <View style={{ flex: 1 }}>
@@ -317,6 +325,7 @@ export default function ServiceFormModal({ visible, service, brands = [], initia
 }
 
 const s = StyleSheet.create({
+    preview: { borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 8 },
     sheetWrap: { flex: 1, justifyContent: 'flex-end' },
     sheet: {
         borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, borderBottomWidth: 0,
