@@ -14,8 +14,9 @@ import ScreenWrapper from '../../../components/common/ScreenWrapper';
 import axiosClient from '../../../services/axiosClient';
 import { leadService } from '../../../services/leadService';
 import { serviceCatalogService } from '../../../services/serviceCatalogService';
-import { formatDuration, formatPrice, servicesForVehicle } from '../../../utils/serviceUtils';
+import { formatDuration, formatPrice } from '../../../utils/serviceUtils';
 import LeadPickerModal from '../../../components/admin/invoice/LeadPickerModal';
+import VehiclePickerField from '../../../components/admin/invoice/VehiclePickerField';
 
 const { height: SCREEN_H, width: SCREEN_W } = Dimensions.get('window');
 
@@ -153,21 +154,29 @@ const srS = StyleSheet.create({
 // and listed with checkboxes, so several can be added at once (each becomes its
 // own line, quantity 1, at its saved price). "Other (enter manually)" lets the
 // user type any service name instead.
-// Saved services belong to a brand + model, so the list is narrowed to the invoice's
-// `vehicle`; if the vehicle is empty or nothing matches, every service is shown.
+// Saved services belong to a brand + model. They are fetched from the server 10 at a
+// time, narrowed to the invoice's selected brand / model, and the next 10 load as the
+// list is scrolled. The search box queries the server as the user types.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme, vehicle }) => {
+const CATALOG_PAGE = 10;
+
+const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme, vehicle, brandId, modelId }) => {
     const C = theme.colors;
     const insets = useSafeAreaInsets();
     const nameKey = type === 'part' ? 'partName' : 'serviceName';
     const isEdit = !!editItem;
     const usesCatalog = type === 'service' && !isEdit;
 
-    const [catalog, setCatalog] = useState([]);
+    const [catalog, setCatalog] = useState([]);             // services loaded so far
     const [catalogLoading, setCatalogLoading] = useState(false);
+    const [catalogMore, setCatalogMore] = useState(false);  // loading the next page
     const [catalogNote, setCatalogNote] = useState('');
-    const [selectedIds, setSelectedIds] = useState([]);   // ticked saved services
+    const [selected, setSelected] = useState({});           // ticked services: id -> service (survives new searches)
+    const [search, setSearch] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
+    const searchTimer = useRef(null);
+    const pageRef = useRef({ page: 0, hasMore: false, loadingMore: false, seq: 0 });
     const [manual, setManual] = useState(false);            // "Other (enter manually)"
 
     const slideY = useRef(new Animated.Value(SCREEN_H)).current;
@@ -201,7 +210,8 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme, vehicle }
                 setDiscType(editItem.discountType || 'flat');
             } else {
                 setName(''); setQty('1'); setPrice(''); setDiscAmt(''); setDiscType('flat');
-                setSelectedIds([]); setManual(false);
+                setSelected({}); setManual(false);
+                setSearch(''); setDebouncedSearch('');
             }
             setMounted(true);
             Animated.parallel([
@@ -217,35 +227,71 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme, vehicle }
         }
     }, [visible, editItem]);
 
-    // Fetch the saved services every time the "Add Service" drawer opens.
-    useEffect(() => {
-        if (!visible || !usesCatalog) return undefined;
-        let cancelled = false;
-        setCatalogLoading(true);
-        setCatalogNote('');
-        serviceCatalogService.list()
-            .then((list) => {
-                if (cancelled) return;
-                setCatalog(list);
-                // nothing saved yet -> go straight to manual entry
-                setSelectedIds([]);
-                setManual(!list.length);
-            })
-            .catch(() => {
-                if (cancelled) return;
+    const handleSearch = (v) => {
+        setSearch(v);
+        clearTimeout(searchTimer.current);
+        // search starts from the first character typed
+        searchTimer.current = setTimeout(() => setDebouncedSearch(v.trim()), 250);
+    };
+    useEffect(() => () => clearTimeout(searchTimer.current), []);
+
+    // Loads one page (10) of saved services for the selected brand / model / search text.
+    // more=false starts over from page 1; more=true appends the next page.
+    const fetchCatalog = useCallback(async (more = false) => {
+        const r = pageRef.current;
+        if (more) {
+            if (r.loadingMore || !r.hasMore) return;
+            r.loadingMore = true;
+            setCatalogMore(true);
+        } else {
+            r.seq += 1; r.page = 0; r.hasMore = false; r.loadingMore = false;
+            setCatalogMore(false);
+            setCatalogLoading(true);
+        }
+        const seq = r.seq;
+        try {
+            const page = more ? r.page + 1 : 1;
+            const res = await serviceCatalogService.listPaged({
+                page, limit: CATALOG_PAGE, brandId, modelId, search: debouncedSearch, searchIn: 'name',
+            });
+            if (seq !== r.seq) return; // a newer search / vehicle change superseded this request
+            setCatalog((prev) => (more
+                ? [...prev, ...res.services.filter((x) => !prev.some((p) => p._id === x._id))]
+                : res.services));
+            r.page = page;
+            r.hasMore = res.pagination.hasMore && res.services.length > 0;
+            setCatalogNote('');
+            // nothing saved at all -> go straight to manual entry
+            if (!more && !debouncedSearch && !brandId && res.services.length === 0) setManual(true);
+        } catch {
+            if (seq !== r.seq) return;
+            if (more) {
+                setCatalogNote('Could not load more services. Scroll up and down to retry.');
+            } else {
                 setCatalog([]);
                 setCatalogNote('Saved services are not available. Enter the service manually.');
-                setSelectedIds([]);
+                setSelected({});
                 setManual(true);
-            })
-            .finally(() => { if (!cancelled) setCatalogLoading(false); });
-        return () => { cancelled = true; };
-    }, [visible, usesCatalog]);
+            }
+        } finally {
+            if (more) { r.loadingMore = false; setCatalogMore(false); }
+            else if (seq === r.seq) setCatalogLoading(false);
+        }
+    }, [brandId, modelId, debouncedSearch]);
 
-    const forBike = servicesForVehicle(catalog, vehicle || {});
-    const bikeMatched = forBike.length > 0;
-    const shownCatalog = bikeMatched ? forBike : catalog;
-    const selectedServices = catalog.filter((svc) => selectedIds.includes(svc._id));
+    // First page when the drawer opens, and again whenever the brand / model / search changes.
+    useEffect(() => {
+        if (!visible || !usesCatalog) return;
+        fetchCatalog(false);
+    }, [visible, usesCatalog, fetchCatalog]);
+
+    const onCatalogScroll = (e) => {
+        const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+        if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 60) fetchCatalog(true);
+    };
+
+    const bikeLabel = [vehicle?.brand, vehicle?.model || vehicle?.modelName].filter(Boolean).join(' ');
+    const selectedServices = Object.values(selected);
     const multi = usesCatalog && selectedServices.length > 1;
     const showNameInput = !usesCatalog || manual;
     // quantity / price / discount are edited for one line at a time
@@ -254,14 +300,13 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme, vehicle }
 
     const toggleService = (svc) => {
         setManual(false);
-        const next = selectedIds.includes(svc._id)
-            ? selectedIds.filter((id) => id !== svc._id)
-            : [...selectedIds, svc._id];
-        setSelectedIds(next);
-        if (next.length === 1) {
-            const only = catalog.find((c) => c._id === next[0]);
-            setName(only?.name || '');
-            setPrice(String(only?.price ?? ''));
+        const next = { ...selected };
+        if (next[svc._id]) delete next[svc._id]; else next[svc._id] = svc;
+        setSelected(next);
+        const vals = Object.values(next);
+        if (vals.length === 1) {
+            setName(vals[0].name || '');
+            setPrice(String(vals[0].price ?? ''));
         } else {
             setName('');
             setPrice('');
@@ -273,7 +318,7 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme, vehicle }
         } else {
             // "Other" is used on its own, so clear the ticked services
             setManual(true);
-            setSelectedIds([]);
+            setSelected({});
         }
         setName('');
         setPrice('');
@@ -394,49 +439,81 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme, vehicle }
                         {usesCatalog && (
                             <View style={dwS.fieldGroup}>
                                 <Text style={[dwS.fieldLabel, { color: C.textMuted }]}>SELECT SERVICES * (TICK ONE OR MORE)</Text>
-                                {catalogLoading ? (
-                                    <View style={[pkS.loading, { backgroundColor: C.surfaceLow, borderColor: C.border }]}>
-                                        <ActivityIndicator size="small" color={accent} />
-                                        <Text style={{ color: C.textMuted, fontSize: 13 }}>Loading services…</Text>
-                                    </View>
-                                ) : (
-                                    <View style={[pkS.list, { borderColor: C.border, backgroundColor: C.surfaceLow }]}>
-                                        <ScrollView style={{ maxHeight: 230 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                                            {shownCatalog.map((svc) => {
-                                                const on = selectedIds.includes(svc._id);
-                                                return (
-                                                    <TouchableOpacity
-                                                        key={svc._id}
-                                                        onPress={() => toggleService(svc)}
-                                                        activeOpacity={0.8}
-                                                        style={[pkS.row, { borderBottomColor: C.border, backgroundColor: on ? accent + '22' : 'transparent' }]}
-                                                    >
-                                                        <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={on ? accent : C.textMuted} />
-                                                        <View style={{ flex: 1 }}>
-                                                            <Text style={{ color: C.textPrimary, fontWeight: '700', fontSize: 14 }} numberOfLines={2}>{svc.name}</Text>
-                                                            <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 1 }} numberOfLines={1}>
-                                                                {!bikeMatched && svc.brandName ? `${svc.brandName} ${svc.modelName} · ` : ''}Approx. {formatDuration(svc.estimatedMinutes)}
-                                                            </Text>
-                                                        </View>
-                                                        <Text style={{ color: C.textPrimary, fontWeight: '800', fontSize: 14 }}>{formatPrice(svc.price)}</Text>
-                                                    </TouchableOpacity>
-                                                );
-                                            })}
-                                            <TouchableOpacity
-                                                onPress={toggleManual}
-                                                activeOpacity={0.8}
-                                                style={[pkS.row, { borderBottomWidth: 0, backgroundColor: manual ? accent + '22' : 'transparent' }]}
-                                            >
-                                                <Ionicons name={manual ? 'checkbox' : 'square-outline'} size={22} color={manual ? accent : C.textMuted} />
-                                                <View style={{ flex: 1 }}>
-                                                    <Text style={{ color: C.textPrimary, fontWeight: '700', fontSize: 14 }}>Other (enter manually)</Text>
-                                                    <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 1 }}>Type your own service name and price</Text>
-                                                </View>
-                                                <Ionicons name="create-outline" size={18} color={C.textMuted} />
-                                            </TouchableOpacity>
-                                        </ScrollView>
-                                    </View>
-                                )}
+                                <View style={[pkS.searchBox, { backgroundColor: C.surfaceLow, borderColor: C.border }]}>
+                                    <Ionicons name="search-outline" size={16} color={C.textMuted} />
+                                    <TextInput
+                                        value={search}
+                                        onChangeText={handleSearch}
+                                        placeholder="Search services…"
+                                        placeholderTextColor={C.textMuted + '80'}
+                                        style={{ flex: 1, fontSize: 14, padding: 0, color: C.textPrimary }}
+                                        autoCorrect={false}
+                                        returnKeyType="search"
+                                    />
+                                    {catalogLoading && <ActivityIndicator size="small" color={accent} />}
+                                    {search.length > 0 && !catalogLoading && (
+                                        <TouchableOpacity onPress={() => { clearTimeout(searchTimer.current); setSearch(''); setDebouncedSearch(''); }} hitSlop={10}>
+                                            <Ionicons name="close-circle" size={17} color={C.textMuted} />
+                                        </TouchableOpacity>
+                                    )}
+                                </View>
+                                <View style={[pkS.list, { borderColor: C.border, backgroundColor: C.surfaceLow }]}>
+                                    <ScrollView
+                                        style={{ maxHeight: 260 }}
+                                        nestedScrollEnabled
+                                        keyboardShouldPersistTaps="handled"
+                                        showsVerticalScrollIndicator={false}
+                                        onScroll={onCatalogScroll}
+                                        scrollEventThrottle={64}
+                                    >
+                                        {catalog.map((svc) => {
+                                            const on = !!selected[svc._id];
+                                            return (
+                                                <TouchableOpacity
+                                                    key={svc._id}
+                                                    onPress={() => toggleService(svc)}
+                                                    activeOpacity={0.8}
+                                                    style={[pkS.row, { borderBottomColor: C.border, backgroundColor: on ? accent + '22' : 'transparent' }]}
+                                                >
+                                                    <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={on ? accent : C.textMuted} />
+                                                    <View style={{ flex: 1 }}>
+                                                        <Text style={{ color: C.textPrimary, fontWeight: '700', fontSize: 14 }} numberOfLines={2}>{svc.name}</Text>
+                                                        <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 1 }} numberOfLines={1}>
+                                                            {!modelId && svc.brandName ? `${svc.brandName} ${svc.modelName} · ` : ''}Approx. {formatDuration(svc.estimatedMinutes)}
+                                                        </Text>
+                                                    </View>
+                                                    <Text style={{ color: C.textPrimary, fontWeight: '800', fontSize: 14 }}>{formatPrice(svc.price)}</Text>
+                                                </TouchableOpacity>
+                                            );
+                                        })}
+                                        {catalogLoading && catalog.length === 0 && (
+                                            <View style={pkS.loading}>
+                                                <ActivityIndicator size="small" color={accent} />
+                                                <Text style={{ color: C.textMuted, fontSize: 13 }}>Loading services…</Text>
+                                            </View>
+                                        )}
+                                        {!catalogLoading && catalog.length === 0 && (
+                                            <Text style={{ color: C.textMuted, fontSize: 13, textAlign: 'center', padding: 16 }}>
+                                                {debouncedSearch
+                                                    ? `No services match "${debouncedSearch}".`
+                                                    : brandId ? 'No saved services for this bike yet.' : 'No saved services yet.'}
+                                            </Text>
+                                        )}
+                                        {catalogMore && <ActivityIndicator size="small" color={accent} style={{ marginVertical: 12 }} />}
+                                    </ScrollView>
+                                    <TouchableOpacity
+                                        onPress={toggleManual}
+                                        activeOpacity={0.8}
+                                        style={[pkS.row, { borderBottomWidth: 0, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border, backgroundColor: manual ? accent + '22' : 'transparent' }]}
+                                    >
+                                        <Ionicons name={manual ? 'checkbox' : 'square-outline'} size={22} color={manual ? accent : C.textMuted} />
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={{ color: C.textPrimary, fontWeight: '700', fontSize: 14 }}>Other (enter manually)</Text>
+                                            <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 1 }}>Type your own service name and price</Text>
+                                        </View>
+                                        <Ionicons name="create-outline" size={18} color={C.textMuted} />
+                                    </TouchableOpacity>
+                                </View>
                                 {multi && (
                                     <View style={[pkS.multiBox, { backgroundColor: accent + '18', borderColor: accent + '40' }]}>
                                         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
@@ -448,13 +525,11 @@ const ItemDrawer = ({ visible, onClose, onSave, type, editItem, theme, vehicle }
                                         </Text>
                                     </View>
                                 )}
-                                {!catalogLoading && catalog.length > 0 && (
-                                    <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 6 }}>
-                                        {bikeMatched
-                                            ? `Showing services for ${[vehicle?.brand, vehicle?.modelName || vehicle?.model].filter(Boolean).join(' ')}.`
-                                            : "No saved services match this invoice's vehicle, so all services are shown."}
-                                    </Text>
-                                )}
+                                <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 6 }}>
+                                    {brandId
+                                        ? `Showing services for ${bikeLabel}. Scroll down to load more.`
+                                        : 'Choose a brand and model in the Vehicle section to see only that bike\'s services. Scroll down to load more.'}
+                                </Text>
                                 {!!catalogNote && <Text style={{ color: C.textMuted, fontSize: 11.5, marginTop: 6 }}>{catalogNote}</Text>}
                             </View>
                         )}
@@ -672,6 +747,7 @@ const dwS = StyleSheet.create({
 });
 
 const pkS = StyleSheet.create({
+    searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8 },
     loading: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, borderWidth: 1.5, padding: 14 },
     list: { borderRadius: 14, borderWidth: 1.5, overflow: 'hidden' },
     row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: StyleSheet.hairlineWidth },
@@ -778,6 +854,21 @@ export default function CreateInvoiceScreen({ navigation, route }) {
     const [customer, setCustomer] = useState({ name: '', email: '', contactNo: '', address: '', city: '' });
     const [business, setBusiness] = useState({ gstin: '', businessName: '', businessAddress: '', businessCity: '', businessState: '', businessPincode: '' });
     const [vehicle, setVehicle] = useState({ brand: '', model: '', modelName: '', cc: '', bs: '' });
+
+    // Brands and their models come from the database (/api/admin/brands/getbrands).
+    const [brands, setBrands] = useState([]);
+    const [brandsLoading, setBrandsLoading] = useState(true);
+    useEffect(() => {
+        serviceCatalogService.brands().then(setBrands).catch(() => setBrands([])).finally(() => setBrandsLoading(false));
+    }, []);
+    // The invoice stores brand / model as text (also when filled from a lead or an old
+    // invoice), so the database ids used to fetch services are looked up by name.
+    const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+    const brandObj = vehicle.brand ? brands.find((b) => sameText(b.brandName, vehicle.brand)) : null;
+    const modelObj = brandObj
+        ? (brandObj.models || []).find((m) => vehicle.model && sameText(m.name, vehicle.model))
+            || (brandObj.models || []).find((m) => vehicle.modelName && sameText(m.name, vehicle.modelName))
+        : null;
 
     const [parts, setParts] = useState([]);
     const [services, setServices] = useState([]);
@@ -1186,8 +1277,27 @@ export default function CreateInvoiceScreen({ navigation, route }) {
                 {/* Vehicle */}
                 <SectionCard title="Vehicle" icon="bicycle-outline" theme={theme}>
                     <Row>
-                        <Field label="Brand" value={vehicle.brand} onChangeText={v => setVehicle(p => ({ ...p, brand: v }))} theme={theme} half />
-                        <Field label="Model" value={vehicle.model} onChangeText={v => setVehicle(p => ({ ...p, model: v }))} theme={theme} half />
+                        {brands.length > 0 ? (
+                            <>
+                                <VehiclePickerField
+                                    label="Brand" value={vehicle.brand} placeholder="Select brand" theme={theme} half
+                                    options={brands.map((b) => ({ id: b._id, label: b.brandName }))}
+                                    onSelect={(o) => setVehicle(p => ({ ...p, brand: o?.label || '', model: '', modelName: '' }))}
+                                />
+                                <VehiclePickerField
+                                    label="Model" value={vehicle.model} placeholder={vehicle.brand ? 'Select model' : 'Select brand first'} theme={theme} half
+                                    disabled={!brandObj}
+                                    options={(brandObj?.models || []).map((m) => ({ id: m._id, label: m.name }))}
+                                    onSelect={(o) => setVehicle(p => ({ ...p, model: o?.label || '' }))}
+                                />
+                            </>
+                        ) : (
+                            // brands could not be loaded -> plain text entry, as before
+                            <>
+                                <Field label="Brand" value={vehicle.brand} onChangeText={v => setVehicle(p => ({ ...p, brand: v }))} theme={theme} half />
+                                <Field label="Model" value={vehicle.model} onChangeText={v => setVehicle(p => ({ ...p, model: v }))} theme={theme} half />
+                            </>
+                        )}
                     </Row>
                     <Row>
                         <Field label="Model Name" value={vehicle.modelName} onChangeText={v => setVehicle(p => ({ ...p, modelName: v }))} theme={theme} half />
@@ -1361,6 +1471,8 @@ export default function CreateInvoiceScreen({ navigation, route }) {
                 editItem={editItem}
                 theme={theme}
                 vehicle={vehicle}
+                brandId={brandObj?._id}
+                modelId={modelObj?._id}
             />
 
             <LeadPickerModal
