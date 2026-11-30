@@ -77,13 +77,13 @@ export default function App() {
           <ThemedApp />
           <PopUpHost />
 
-          <UpdateModal
+          {/* <UpdateModal
             visible={updateInfo.visible}
             force={updateInfo.force}
             message={updateInfo.message}
             storeUrl={updateInfo.storeUrl}
             onLater={() => setUpdateInfo((prev) => ({ ...prev, visible: false }))}
-          />
+          /> */}
         </SafeAreaProvider>
       </PersistGate>
     </Provider>

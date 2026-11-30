@@ -12,6 +12,23 @@ export const serviceCatalogService = {
         return response.data.services || [];
     },
 
+    /**
+     * One page of services, for the Services screen's infinite scroll.
+     * params: { page, limit, search, brandId, modelId, minPrice, maxPrice, sortBy }
+     * Resolves to { services, pagination: { page, limit, total, pages, hasMore } }.
+     */
+    listPaged: async (params = {}) => {
+        const clean = Object.fromEntries(
+            Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')
+        );
+        const response = await axiosClient.get(BASE, { params: clean });
+        const { services = [], pagination } = response.data;
+        return {
+            services,
+            pagination: pagination || { page: 1, limit: services.length, total: services.length, pages: 1, hasMore: false },
+        };
+    },
+
     /** Brands with their models: [{ _id, brandName, models: [{ _id, name }] }] */
     brands: async () => {
         const response = await axiosClient.get('/api/admin/brands/getbrands');

@@ -88,3 +88,25 @@ export const canManageServices = (role, user) => {
     if (normalizeRole(role) === 'admin') return true;
     return [role, user?.position].map(normalizeRole).some((v) => MANAGER_ROLES.includes(v));
 };
+
+// ── list sorting / filtering (Services screen) ─────────────────────────────────
+export const PAGE_SIZE = 20;
+
+/** `value` is sent to the server as ?sortBy= */
+export const SORT_OPTIONS = [
+    { value: 'priority', label: 'Priority' },
+    { value: 'name_asc', label: 'Name A–Z' },
+    { value: 'name_desc', label: 'Name Z–A' },
+    { value: 'price_asc', label: 'Price: low to high' },
+    { value: 'price_desc', label: 'Price: high to low' },
+    { value: 'time_asc', label: 'Time: shortest' },
+    { value: 'time_desc', label: 'Time: longest' },
+    { value: 'newest', label: 'Newest first' },
+    { value: 'oldest', label: 'Oldest first' },
+];
+
+export const DEFAULT_FILTERS = { brandId: '', modelId: '', minPrice: '', maxPrice: '', sortBy: 'priority' };
+
+/** How many filters differ from the defaults (sort counts too). */
+export const countActiveFilters = (f = DEFAULT_FILTERS) =>
+    [f.brandId, f.minPrice !== '', f.maxPrice !== '', f.sortBy && f.sortBy !== 'priority'].filter(Boolean).length;

@@ -14,6 +14,8 @@ import {
     TouchableOpacity,
     StyleSheet,
     ScrollView,
+    FlatList,
+    TextInput,
     ActivityIndicator,
     RefreshControl,
 } from 'react-native';
@@ -23,10 +25,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { LightTheme, DarkTheme } from '../../../styles/Theme';
 import TabScreenWrapper from '../../../components/common/TabScreenWrapper';
 import ServiceFormModal from '../../../components/admin/services/ServiceFormModal';
+import ServiceFilterSheet from '../../../components/admin/services/ServiceFilterSheet';
 import { showPopUp } from '../../../utils/popupService';
 import { selectUserRole } from '../../../store/slices/authSlice';
 import { serviceCatalogService, getServiceApiError } from '../../../services/serviceCatalogService';
-import { bikeLabel, canManageServices, formatDuration, formatPrice, sortServices } from '../../../utils/serviceUtils';
+import {
+    bikeLabel, canManageServices, formatDuration, formatPrice,
+    PAGE_SIZE, SORT_OPTIONS, DEFAULT_FILTERS, countActiveFilters,
+} from '../../../utils/serviceUtils';
 
 const TITLE = 'Services';
 
@@ -97,47 +103,139 @@ export default function ManageServicesScreen() {
     const allowed = canManageServices(role, user);
 
     const [services, setServices] = useState([]);
+    const [total, setTotal] = useState(0);
     const [brands, setBrands] = useState([]);
-    const [filterBrand, setFilterBrand] = useState('');   // '' = all brands
+    const [search, setSearch] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
+    const [filters, setFilters] = useState({ ...DEFAULT_FILTERS });
+    const [filterOpen, setFilterOpen] = useState(false);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [error, setError] = useState(null);
     const [notice, setNotice] = useState(null);          // { type: 'success' | 'error', text }
     const [busyId, setBusyId] = useState(null);
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState(null);        // service being edited (null = creating)
     const noticeTimer = useRef(null);
+    const searchTimer = useRef(null);
+
+    // Refs keep infinite scroll race-free: onEndReached can fire several times before
+    // React re-renders, so state alone cannot guard against duplicate page requests.
+    const servicesRef = useRef([]);
+    const pageRef = useRef(0);               // last page loaded
+    const hasMoreRef = useRef(true);
+    const loadingMoreRef = useRef(false);
+    const requestSeq = useRef(0);            // bumped on every reset -> stale responses are ignored
 
     const flash = useCallback((type, text) => {
         setNotice({ type, text });
         if (noticeTimer.current) clearTimeout(noticeTimer.current);
         noticeTimer.current = setTimeout(() => setNotice(null), 4000);
     }, []);
-    useEffect(() => () => noticeTimer.current && clearTimeout(noticeTimer.current), []);
-
-    const load = useCallback(async (isRefresh = false) => {
-        try {
-            if (!isRefresh) setLoading(true);
-            setError(null);
-            setServices(sortServices(await serviceCatalogService.list()));
-        } catch (e) {
-            setError(getServiceApiError(e, 'Failed to load services'));
-        } finally {
-            setLoading(false);
-            setRefreshing(false);
-        }
+    useEffect(() => () => {
+        if (noticeTimer.current) clearTimeout(noticeTimer.current);
+        if (searchTimer.current) clearTimeout(searchTimer.current);
     }, []);
 
-    useEffect(() => { if (allowed) load(); else setLoading(false); }, [allowed, load]);
+    const handleSearchChange = (v) => {
+        setSearch(v);
+        clearTimeout(searchTimer.current);
+        searchTimer.current = setTimeout(() => setDebouncedSearch(v.trim()), 400);
+    };
+    const clearSearch = () => {
+        clearTimeout(searchTimer.current);
+        setSearch('');
+        setDebouncedSearch('');
+    };
+
+    const queryParams = useCallback(() => ({
+        search: debouncedSearch,
+        brandId: filters.brandId,
+        modelId: filters.modelId,
+        minPrice: filters.minPrice,
+        maxPrice: filters.maxPrice,
+        sortBy: filters.sortBy,
+    }), [debouncedSearch, filters]);
+
+    // mode: 'initial' (full-screen spinner) | 'refresh' (pull-to-refresh) |
+    //       'silent' (after add / edit - re-reads what is already on screen, no spinner) |
+    //       'more' (next page, triggered by scrolling)
+    const load = useCallback(async (mode = 'initial') => {
+        if (mode === 'more') {
+            if (loadingMoreRef.current || !hasMoreRef.current) return;
+            loadingMoreRef.current = true;
+            setLoadingMore(true);
+        } else {
+            requestSeq.current += 1;
+            if (mode === 'initial') setLoading(true);
+        }
+        const seq = requestSeq.current;
+
+        try {
+            const loaded = servicesRef.current.length;
+            const page = mode === 'more' ? pageRef.current + 1 : 1;
+            // 'silent' re-fetches everything already scrolled through in one request
+            const limit = mode === 'silent' ? Math.min(100, Math.max(PAGE_SIZE, loaded)) : PAGE_SIZE;
+            const res = await serviceCatalogService.listPaged({ ...queryParams(), page, limit });
+            if (seq !== requestSeq.current) return; // a newer reset superseded this request
+
+            let next = res.services;
+            if (mode === 'more') {
+                const seen = new Set(servicesRef.current.map((x) => x._id));
+                next = [...servicesRef.current, ...res.services.filter((x) => !seen.has(x._id))];
+            }
+            servicesRef.current = next;
+            pageRef.current = mode === 'silent' ? Math.max(1, Math.ceil(next.length / PAGE_SIZE)) : page;
+            hasMoreRef.current = res.pagination.hasMore && res.services.length > 0;
+            setServices(next);
+            setTotal(res.pagination.total);
+            setError(null);
+        } catch (e) {
+            if (seq === requestSeq.current) setError(getServiceApiError(e, 'Failed to load services'));
+        } finally {
+            if (mode === 'more') {
+                loadingMoreRef.current = false;
+                setLoadingMore(false);
+            } else if (seq === requestSeq.current) {
+                setLoading(false);
+                setRefreshing(false);
+            }
+        }
+    }, [queryParams]);
+
+    const loadRef = useRef(load);
+    loadRef.current = load;
+
+    // First load, and again whenever the search text / filters / sort change.
+    useEffect(() => {
+        if (!allowed) { setLoading(false); return; }
+        servicesRef.current = [];
+        pageRef.current = 0;
+        hasMoreRef.current = true;
+        load('initial');
+    }, [allowed, load]);
+
     useEffect(() => {
         if (!allowed) return;
         serviceCatalogService.brands().then(setBrands).catch(() => setBrands([]));
     }, [allowed]);
 
-    const visibleServices = filterBrand ? services.filter((sv) => String(sv.brand) === filterBrand) : services;
+    const handleRefresh = () => { setRefreshing(true); load('refresh'); };
+    const handleLoadMore = () => { if (!error && !loading) load('more'); };
+
+    const filterCount = countActiveFilters(filters);
+    const hasActiveFilters = filterCount > 0 || debouncedSearch.length > 0;
+    const resetAll = () => { clearSearch(); setFilters({ ...DEFAULT_FILTERS }); };
+    const sortLabel = SORT_OPTIONS.find((o) => o.value === filters.sortBy)?.label;
+    const brandLabel = brands.find((b) => b._id === filters.brandId)?.brandName;
+    const modelLabel = brands.find((b) => b._id === filters.brandId)?.models?.find((m) => m._id === filters.modelId)?.name;
+
     // Adding while a brand is filtered pre-ticks that brand with all its models.
-    const initialTargets = filterBrand
-        ? { [filterBrand]: (brands.find((b) => b._id === filterBrand)?.models || []).map((m) => m._id) }
+    const initialTargets = filters.brandId
+        ? { [filters.brandId]: filters.modelId
+            ? [filters.modelId]
+            : (brands.find((b) => b._id === filters.brandId)?.models || []).map((m) => m._id) }
         : {};
 
     const openCreate = () => { setEditing(null); setFormOpen(true); };
@@ -146,15 +244,16 @@ export default function ManageServicesScreen() {
     // Throws on failure so the sheet can show the server's message (e.g. duplicate name).
     const saveService = async (payload) => {
         if (editing) {
-            const updated = await serviceCatalogService.update(editing._id, payload);
-            setServices((prev) => sortServices(prev.map((s) => (s._id === updated._id ? updated : s))));
+            await serviceCatalogService.update(editing._id, payload);
             flash('success', 'Service updated.');
         } else {
             const result = await serviceCatalogService.create(payload);
-            setServices((prev) => sortServices([...prev, ...result.services]));
             flash('success', result.message || 'Service added.');
         }
         setFormOpen(false);
+        // The change can alter what matches the search / filter and where it sorts, so
+        // re-read the list from the server instead of patching it locally.
+        loadRef.current('silent');
     };
 
     const confirmDelete = (service) => {
@@ -169,7 +268,9 @@ export default function ManageServicesScreen() {
                         setBusyId(service._id);
                         try {
                             await serviceCatalogService.remove(service._id);
-                            setServices((prev) => prev.filter((s) => s._id !== service._id));
+                            servicesRef.current = servicesRef.current.filter((x) => x._id !== service._id);
+                            setServices(servicesRef.current);
+                            setTotal((t) => Math.max(0, t - 1));
                             flash('success', 'Service deleted.');
                         } catch (e) {
                             flash('error', getServiceApiError(e, 'Could not delete the service.'));
@@ -197,109 +298,143 @@ export default function ManageServicesScreen() {
         );
     }
 
-    if (loading && services.length === 0 && !error) {
-        return (
-            <TabScreenWrapper greeting={TITLE} showMenuIcon>
-                <View style={[styles.center, { backgroundColor: C.background }]}>
-                    <ActivityIndicator size="large" color={C.primary} />
+    const header = (
+        <View style={{ gap: 12, paddingBottom: 4 }}>
+            <View style={styles.searchRow}>
+                <View style={[styles.searchWrap, { backgroundColor: C.surface, borderColor: C.border }]}>
+                    <Ionicons name="search-outline" size={17} color={C.textMuted} />
+                    <TextInput
+                        value={search}
+                        onChangeText={handleSearchChange}
+                        placeholder="Search service, brand or model..."
+                        placeholderTextColor={C.textMuted}
+                        style={[styles.searchInput, { color: C.textPrimary }]}
+                        returnKeyType="search"
+                        autoCorrect={false}
+                    />
+                    {search.length > 0 && (
+                        <TouchableOpacity onPress={clearSearch} hitSlop={10}>
+                            <Ionicons name="close-circle" size={18} color={C.textMuted} />
+                        </TouchableOpacity>
+                    )}
                 </View>
-            </TabScreenWrapper>
-        );
-    }
+                <TouchableOpacity
+                    onPress={() => setFilterOpen(true)}
+                    activeOpacity={0.8}
+                    style={[styles.filterBtn, { backgroundColor: filterCount ? C.primary : C.surface, borderColor: filterCount ? C.primary : C.border }]}
+                >
+                    <Ionicons name="options-outline" size={20} color={filterCount ? '#1a1a1a' : C.textPrimary} />
+                    {filterCount > 0 && (
+                        <View style={styles.badge}><Text style={styles.badgeText}>{filterCount}</Text></View>
+                    )}
+                </TouchableOpacity>
+            </View>
 
-    if (error && services.length === 0) {
-        return (
-            <TabScreenWrapper greeting={TITLE} showMenuIcon>
-                <View style={[styles.center, { backgroundColor: C.background }]}>
-                    <Ionicons name="cloud-offline-outline" size={44} color={C.textMuted} />
-                    <Text style={[styles.errTitle, { color: C.textPrimary }]}>Couldn't load services</Text>
-                    <Text style={{ color: C.textMuted, textAlign: 'center' }}>{error}</Text>
-                    <TouchableOpacity onPress={() => load()} style={[styles.retry, { backgroundColor: C.primary }]}>
-                        <Text style={{ fontWeight: '800', color: '#1a1a1a' }}>Retry</Text>
+            {hasActiveFilters && (
+                <View style={styles.activeRow}>
+                    {filters.sortBy !== 'priority' && <Text style={[styles.activeChip, { color: C.textPrimary, borderColor: C.border, backgroundColor: C.surface }]}>Sort: {sortLabel}</Text>}
+                    {!!brandLabel && <Text style={[styles.activeChip, { color: C.textPrimary, borderColor: C.border, backgroundColor: C.surface }]}>{brandLabel}{modelLabel ? ` · ${modelLabel}` : ''}</Text>}
+                    {(filters.minPrice !== '' || filters.maxPrice !== '') && (
+                        <Text style={[styles.activeChip, { color: C.textPrimary, borderColor: C.border, backgroundColor: C.surface }]}>
+                            ₹{filters.minPrice || '0'} – {filters.maxPrice ? `₹${filters.maxPrice}` : 'any'}
+                        </Text>
+                    )}
+                    <TouchableOpacity onPress={resetAll} hitSlop={8}>
+                        <Text style={{ color: C.primary, fontWeight: '800', fontSize: 12.5 }}>Clear all</Text>
                     </TouchableOpacity>
                 </View>
-            </TabScreenWrapper>
-        );
-    }
+            )}
+
+            <Text style={{ color: C.textMuted, fontSize: 12.5, lineHeight: 18 }}>
+                {total} service{total === 1 ? '' : 's'}{hasActiveFilters ? ' found' : ''}
+                {filters.sortBy === 'priority' ? ' · shown in priority order (lowest number first).' : '.'}
+            </Text>
+
+            {!!notice && (
+                <View style={[styles.notice, {
+                    backgroundColor: notice.type === 'error' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)',
+                    borderColor: notice.type === 'error' ? '#EF4444' : '#10B981',
+                }]}>
+                    <Ionicons
+                        name={notice.type === 'error' ? 'alert-circle-outline' : 'checkmark-circle-outline'}
+                        size={17}
+                        color={notice.type === 'error' ? '#EF4444' : '#10B981'}
+                    />
+                    <Text style={{ flex: 1, color: C.textPrimary, fontSize: 13 }}>{notice.text}</Text>
+                </View>
+            )}
+        </View>
+    );
+
+    const emptyState = loading ? (
+        <View style={styles.center}><ActivityIndicator size="large" color={C.primary} /></View>
+    ) : error ? (
+        <View style={styles.center}>
+            <Ionicons name="cloud-offline-outline" size={44} color={C.textMuted} />
+            <Text style={[styles.errTitle, { color: C.textPrimary }]}>Couldn't load services</Text>
+            <Text style={{ color: C.textMuted, textAlign: 'center' }}>{error}</Text>
+            <TouchableOpacity onPress={() => load()} style={[styles.retry, { backgroundColor: C.primary }]}>
+                <Text style={{ fontWeight: '800', color: '#1a1a1a' }}>Retry</Text>
+            </TouchableOpacity>
+        </View>
+    ) : hasActiveFilters ? (
+        <View style={[styles.empty, { borderColor: C.border, backgroundColor: C.surface }]}>
+            <Ionicons name="search-outline" size={40} color={C.textMuted} />
+            <Text style={[styles.errTitle, { color: C.textPrimary, marginTop: 0 }]}>No matching services</Text>
+            <Text style={{ color: C.textMuted, textAlign: 'center' }}>Try a different search or adjust the filters.</Text>
+            <TouchableOpacity onPress={resetAll} style={[styles.retry, { backgroundColor: C.primary }]} activeOpacity={0.85}>
+                <Text style={{ fontWeight: '800', color: '#1a1a1a' }}>Clear search & filters</Text>
+            </TouchableOpacity>
+        </View>
+    ) : (
+        <View style={[styles.empty, { borderColor: C.border, backgroundColor: C.surface }]}>
+            <Ionicons name="hammer-outline" size={40} color={C.textMuted} />
+            <Text style={[styles.errTitle, { color: C.textPrimary, marginTop: 0 }]}>No services yet</Text>
+            <Text style={{ color: C.textMuted, textAlign: 'center', lineHeight: 19 }}>
+                Pick the brands and models, then add the services you offer for them with a price and approx. time, so they can be picked quickly on invoices.
+            </Text>
+            <TouchableOpacity onPress={openCreate} style={[styles.retry, { backgroundColor: C.primary }]} activeOpacity={0.85}>
+                <Text style={{ fontWeight: '800', color: '#1a1a1a' }}>Add the first service</Text>
+            </TouchableOpacity>
+        </View>
+    );
 
     return (
         <TabScreenWrapper greeting={TITLE} showMenuIcon>
             <View style={{ flex: 1, backgroundColor: C.background }}>
-                <ScrollView
-                    contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: insets.bottom + 120 }}
+                <FlatList
+                    data={services}
+                    keyExtractor={(item) => item._id}
+                    renderItem={({ item }) => (
+                        <ServiceCard
+                            service={item}
+                            theme={theme}
+                            busy={busyId === item._id}
+                            onEdit={() => openEdit(item)}
+                            onDelete={() => confirmDelete(item)}
+                        />
+                    )}
+                    ListHeaderComponent={header}
+                    ListEmptyComponent={emptyState}
+                    ListFooterComponent={
+                        loadingMore ? <ActivityIndicator size="small" color={C.primary} style={{ marginVertical: 16 }} />
+                        : (!!error && services.length > 0) ? (
+                            <TouchableOpacity onPress={() => { setError(null); load('more'); }} style={{ alignItems: 'center', paddingVertical: 14 }}>
+                                <Text style={{ color: '#EF4444', fontSize: 12.5 }}>Couldn't load more: {error} — tap to retry</Text>
+                            </TouchableOpacity>
+                        ) : null
+                    }
+                    ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
+                    onEndReached={handleLoadMore}
+                    onEndReachedThreshold={0.5}
+                    keyboardShouldPersistTaps="handled"
+                    keyboardDismissMode="on-drag"
+                    contentContainerStyle={{ padding: 16, gap: 0, paddingBottom: insets.bottom + 120, flexGrow: 1 }}
                     showsVerticalScrollIndicator={false}
                     refreshControl={
-                        <RefreshControl
-                            refreshing={refreshing}
-                            onRefresh={() => { setRefreshing(true); load(true); }}
-                            tintColor={C.primary}
-                            colors={[C.primary]}
-                        />
+                        <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={C.primary} colors={[C.primary]} />
                     }
-                >
-                    <Text style={{ color: C.textMuted, fontSize: 12.5, lineHeight: 18 }}>
-                        {visibleServices.length} service{visibleServices.length === 1 ? '' : 's'} · shown in priority order (lowest number first).
-                        Each belongs to one brand and model and can be picked while creating an invoice for that bike.
-                    </Text>
-
-                    {brands.length > 0 && (
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
-                            {[{ _id: '', brandName: 'All brands' }, ...brands].map((b) => {
-                                const on = filterBrand === b._id;
-                                return (
-                                    <TouchableOpacity key={b._id || 'all'} onPress={() => setFilterBrand(b._id)} activeOpacity={0.8}
-                                        style={[styles.filterChip, { borderColor: on ? C.primary : C.border, backgroundColor: on ? C.primary : C.surface }]}>
-                                        <Text style={{ fontSize: 12.5, fontWeight: on ? '800' : '600', color: on ? '#1a1a1a' : C.textPrimary }}>{b.brandName}</Text>
-                                    </TouchableOpacity>
-                                );
-                            })}
-                        </ScrollView>
-                    )}
-
-                    {!!notice && (
-                        <View style={[styles.notice, {
-                            backgroundColor: notice.type === 'error' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)',
-                            borderColor: notice.type === 'error' ? '#EF4444' : '#10B981',
-                        }]}>
-                            <Ionicons
-                                name={notice.type === 'error' ? 'alert-circle-outline' : 'checkmark-circle-outline'}
-                                size={17}
-                                color={notice.type === 'error' ? '#EF4444' : '#10B981'}
-                            />
-                            <Text style={{ flex: 1, color: C.textPrimary, fontSize: 13 }}>{notice.text}</Text>
-                        </View>
-                    )}
-
-                    {!!error && services.length > 0 && (
-                        <Text style={{ color: '#EF4444', fontSize: 12 }}>Couldn't refresh: {error}</Text>
-                    )}
-
-                    {services.length === 0 ? (
-                        <View style={[styles.empty, { borderColor: C.border, backgroundColor: C.surface }]}>
-                            <Ionicons name="hammer-outline" size={40} color={C.textMuted} />
-                            <Text style={[styles.errTitle, { color: C.textPrimary, marginTop: 0 }]}>No services yet</Text>
-                            <Text style={{ color: C.textMuted, textAlign: 'center', lineHeight: 19 }}>
-                                Pick the brands and models, then add the services you offer for them with a price and approx. time, so they can be picked quickly on invoices.
-                            </Text>
-                            <TouchableOpacity onPress={openCreate} style={[styles.retry, { backgroundColor: C.primary }]} activeOpacity={0.85}>
-                                <Text style={{ fontWeight: '800', color: '#1a1a1a' }}>Add the first service</Text>
-                            </TouchableOpacity>
-                        </View>
-                    ) : visibleServices.length === 0 ? (
-                        <Text style={{ color: C.textMuted, textAlign: 'center', paddingVertical: 24 }}>No services for this brand yet.</Text>
-                    ) : (
-                        visibleServices.map((service) => (
-                            <ServiceCard
-                                key={service._id}
-                                service={service}
-                                theme={theme}
-                                busy={busyId === service._id}
-                                onEdit={() => openEdit(service)}
-                                onDelete={() => confirmDelete(service)}
-                            />
-                        ))
-                    )}
-                </ScrollView>
+                />
 
                 {/* ── Sticky action bar ── */}
                 <View style={[styles.bar, { backgroundColor: C.background, borderTopColor: C.border, paddingBottom: insets.bottom + 12 }]}>
@@ -309,6 +444,15 @@ export default function ManageServicesScreen() {
                     </TouchableOpacity>
                 </View>
             </View>
+
+            <ServiceFilterSheet
+                visible={filterOpen}
+                filters={filters}
+                brands={brands}
+                theme={theme}
+                onClose={() => setFilterOpen(false)}
+                onApply={(f) => { setFilters(f); setFilterOpen(false); }}
+            />
 
             <ServiceFormModal
                 visible={formOpen}
@@ -330,7 +474,14 @@ const styles = StyleSheet.create({
     retry: { marginTop: 8, paddingHorizontal: 28, paddingVertical: 12, borderRadius: 14 },
     notice: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 12, padding: 12 },
     empty: { alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 20, padding: 28, borderStyle: 'dashed' },
-    filterChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
+    searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    searchWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 11 },
+    searchInput: { flex: 1, fontSize: 14, padding: 0 },
+    filterBtn: { width: 46, height: 46, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+    badge: { position: 'absolute', top: -5, right: -5, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: '#EF4444', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+    badgeText: { color: '#fff', fontSize: 10.5, fontWeight: '800' },
+    activeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+    activeChip: { fontSize: 11.5, fontWeight: '600', borderWidth: 1, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4, overflow: 'hidden' },
     bikeRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 },
     card: { borderRadius: 20, borderWidth: 1, overflow: 'hidden' },
     cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14 },
