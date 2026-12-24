@@ -19,6 +19,7 @@ import { useNavigation } from '@react-navigation/native';
 import axiosClient from '../../../services/axiosClient';
 import AttendanceCard from '../../../components/employee/AttendanceCard';
 import { isStaffUser } from '../../../utils/access';
+import { BOOKS, BooksLegend, MoneyCard, MoneySplit } from '../../../components/admin/dashboard/MoneyCards';
 import DashboardFilterSheet, {
     PERIOD_OPTIONS,
     DEFAULT_FILTERS,
@@ -205,6 +206,8 @@ const bucketLabel = (key, granularity) => {
     return MONTHS[parseInt(m, 10) - 1];
 };
 
+const partsOf = (p) => (p.fromOrders === undefined ? { orders: p.revenue, manual: 0 } : { orders: p.fromOrders, manual: p.fromManual });
+
 const RevenueChart = ({ chart, theme }) => {
     const points = chart?.points || [];
     const max = Math.max(...points.map((p) => p.revenue), 0);
@@ -227,12 +230,12 @@ const RevenueChart = ({ chart, theme }) => {
                     return (
                         <View key={p.key} style={chartStyles.barSlot}>
                             <View style={[chartStyles.barTrack, { backgroundColor: theme.colors.surfaceLow }]} />
-                            <View
-                                style={[
-                                    chartStyles.bar,
-                                    { height: h, backgroundColor: theme.colors.primary },
-                                ]}
-                            />
+                            <View style={[chartStyles.bar, { height: h, overflow: 'hidden', flexDirection: 'column-reverse' }]}>
+                                {BOOKS.map((b) => {
+                                    const part = partsOf(p)[b.id];
+                                    return part > 0 ? <View key={b.id} style={{ flexGrow: part, flexBasis: 0, backgroundColor: b.color }} /> : null;
+                                })}
+                            </View>
                         </View>
                     );
                 })}
@@ -837,7 +840,7 @@ export default function AdminDashboardScreen() {
         );
     }
 
-    const { kpi, orderStatus, payments, manualInvoices, upcoming, topServices, recentOrders, revenueChart } = data || {};
+    const { kpi, orderStatus, payments, manualInvoices, upcoming, topServices, recentOrders, revenueChart, revenue, breakdown } = data || {};
     const totalInRange = kpi?.periodOrders ?? 0;
 
     return (
@@ -887,6 +890,8 @@ export default function AdminDashboardScreen() {
 
                 {/* Content dims while a new filter is loading */}
                 <View style={[{ gap: 20 }, loading && { opacity: 0.45 }]} pointerEvents={loading ? 'none' : 'auto'}>
+                    {revenue && <MoneyCard revenue={revenue} theme={theme} footer={<Delta change={revenue.change} theme={theme} />} />}
+
                     {/* ── KPI Cards ── */}
                     <View style={styles.kpiGrid}>
                         <View style={styles.kpiRow}>
@@ -939,7 +944,7 @@ export default function AdminDashboardScreen() {
                             />
                             <KpiCard
                                 icon="alert-circle-outline"
-                                label="Outstanding"
+                                label="Unpaid Order Bills"
                                 value={formatCurrency(kpi?.outstandingAmount)}
                                 valueColor={kpi?.outstandingAmount > 0 ? '#EF4444' : undefined}
                                 accent="#EF4444"
@@ -963,7 +968,7 @@ export default function AdminDashboardScreen() {
                             />
                             <KpiCard
                                 icon="pricetag-outline"
-                                label="Avg. Paid Order"
+                                label="Average Payment"
                                 value={formatCurrency(kpi?.avgOrderValue)}
                                 accent="#06B6D4"
                                 theme={theme}
@@ -997,9 +1002,18 @@ export default function AdminDashboardScreen() {
 
                     {/* ── Revenue trend ── */}
                     <FadeCard delay={200} style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
-                        <SectionHeader title="Revenue Trend" theme={theme} />
+                        <SectionHeader title="Money Received by Day Paid" theme={theme} />
+                        <View style={{ marginBottom: 12 }}><BooksLegend theme={theme} /></View>
                         <RevenueChart chart={revenueChart} theme={theme} />
                     </FadeCard>
+
+                    {/* ── Where the money comes from ── */}
+                    {breakdown && (
+                        <FadeCard delay={205} style={[styles.sectionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+                            <SectionHeader title="Where the Money Comes From" theme={theme} />
+                            <MoneySplit breakdown={breakdown} theme={theme} />
+                        </FadeCard>
+                    )}
 
                     {/* ── Upcoming Orders (look-ahead, ignores the period filter) ── */}
                     <FadeCard delay={210}>

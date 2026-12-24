@@ -361,7 +361,7 @@ export default function EmployeeLoginScreen({ navigation }) {
                     {/* ── Footer ── */}
                     <View style={s.footer}>
                         <Text style={s.versionText}>
-                            2024 REPAIRO MOTO ENGINEERING · ALL SYSTEMS OPERATIONAL
+                            {new Date().getFullYear()} REPAIRO MOTO ENGINEERING · ALL SYSTEMS OPERATIONAL
                         </Text>
                     </View>
                 </ScrollView>

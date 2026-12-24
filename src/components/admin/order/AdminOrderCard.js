@@ -171,7 +171,9 @@ const chipStyles = StyleSheet.create({
 });
 
 // Helper to format payment info
-const formatPaymentInfo = (paymentStatus, balanceDue, paymentMethod, totalFinal) => {
+const formatPaymentInfo = (paymentStatus, balanceDue, paymentMethod, totalFinal, status) => {
+    if (paymentStatus !== 'paid' && /cancel/i.test(status || '')) return 'Nothing to pay';
+    if (paymentStatus !== 'paid' && !(balanceDue || totalFinal)) return 'Not billed yet';
     if (paymentStatus === 'paid') {
         return `Paid ₹${totalFinal || balanceDue || 0}`;
     }
@@ -214,7 +216,7 @@ export default function AdminOrderCard({ order = {}, onPress, index = 0 }) {
 
     const serviceChip = getServiceChipStyle(serviceType);
     const finalPayable = total?.finalPayable || balanceDue || 0;
-    const paymentInfoText = formatPaymentInfo(paymentStatus, balanceDue, paymentMethod, finalPayable);
+    const paymentInfoText = formatPaymentInfo(paymentStatus, balanceDue, paymentMethod, finalPayable, status);
     const isPaid = paymentStatus === 'paid';
 
     // Staggered entrance animation

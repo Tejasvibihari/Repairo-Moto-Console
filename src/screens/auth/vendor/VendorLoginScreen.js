@@ -369,7 +369,7 @@ export default function VendorLoginScreen({ navigation }) {
                         </Text>
                     </Text> */}
                         <Text style={s.versionText}>
-                            2024 REPAIRO MOTO ENGINEERING · ALL SYSTEMS OPERATIONAL
+                            {new Date().getFullYear()} REPAIRO MOTO ENGINEERING · ALL SYSTEMS OPERATIONAL
                         </Text>
                     </View>
                 </ScrollView>

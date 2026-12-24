@@ -206,10 +206,10 @@ export default function StaffOverviewScreen() {
     const sum = data?.summary;
 
     return (
-        <TabScreenWrapper showMenuIcon>
+        <TabScreenWrapper greeting="Staff Overview" showMenuIcon>
             <View style={{ flex: 1 }}>
                 {/* role tabs */}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={st.tabs}>
+                <View style={st.tabs}>
                     {roles.map((r) => {
                         const on = role === r.key;
                         return (
@@ -220,7 +220,7 @@ export default function StaffOverviewScreen() {
                             </TouchableOpacity>
                         );
                     })}
-                </ScrollView>
+                </View>
 
                 {/* period */}
                 <View style={st.periodRow}>
@@ -302,7 +302,7 @@ export default function StaffOverviewScreen() {
 }
 
 const st = StyleSheet.create({
-    tabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12 },
+    tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16, paddingTop: 12 },
     tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
     tabTxt: { fontSize: 12.5, fontWeight: '800' },
     periodRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10, gap: 10 },

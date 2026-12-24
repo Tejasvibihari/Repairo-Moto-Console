@@ -203,7 +203,7 @@ export default function AdminLoginScreen({ navigation }) {
 
                     {/* ── Footer ── */}
                     <Text style={[s.versionText, { color: C.textMuted }]}>
-                        © 2024 REPAIRO MOTO ENGINEERING · ALL SYSTEMS OPERATIONAL
+                        © {new Date().getFullYear()} REPAIRO MOTO ENGINEERING · ALL SYSTEMS OPERATIONAL
                     </Text>
                 </ScrollView>
             </KeyboardAvoidingView>

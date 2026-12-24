@@ -883,9 +883,10 @@ const DiscountTaxCard = ({
     overallDiscountValue, setOverallDiscountValue,
     sgstRate, setSgstRate,
     cgstRate, setCgstRate,
-    netSubtotal, overallDiscountAmount, sgstAmount, cgstAmount,
+    netSubtotal, overallDiscountAmount, couponDiscount, sgstAmount, cgstAmount,
     theme
 }) => {
+    const toPay = Math.max(0, netSubtotal - overallDiscountAmount - couponDiscount);
     const isDark = theme === DarkTheme;
     const inputStyle = {
         backgroundColor: isDark ? theme.colors.surfaceHigh : theme.colors.surfaceLow,
@@ -986,12 +987,18 @@ const DiscountTaxCard = ({
                             <Text style={[dtStyles.previewValue, { color: '#E67E22' }]}>-{formatCurrency(overallDiscountAmount)}</Text>
                         </View>
                     )}
+                    {couponDiscount > 0 && (
+                        <View style={dtStyles.previewRow}>
+                            <Text style={[dtStyles.previewLabel, { color: '#16A085' }]}>Coupon (estimate)</Text>
+                            <Text style={[dtStyles.previewValue, { color: '#16A085' }]}>-{formatCurrency(couponDiscount)}</Text>
+                        </View>
+                    )}
                     {(sgstAmount > 0 || cgstAmount > 0) && (
                         <>
                             <View style={[dtStyles.previewDivider, { backgroundColor: theme.colors.border }]} />
                             <View style={dtStyles.previewRow}>
                                 <Text style={[dtStyles.previewLabel, { color: theme.colors.textPrimary, fontWeight: '700' }]}>Base Amount</Text>
-                                <Text style={[dtStyles.previewValue, { color: theme.colors.textPrimary }]}>{formatCurrency(netSubtotal - overallDiscountAmount - sgstAmount - cgstAmount)}</Text>
+                                <Text style={[dtStyles.previewValue, { color: theme.colors.textPrimary }]}>{formatCurrency(toPay - sgstAmount - cgstAmount)}</Text>
                             </View>
                             {sgstAmount > 0 && (
                                 <View style={dtStyles.previewRow}>
@@ -1008,7 +1015,7 @@ const DiscountTaxCard = ({
                             <View style={[dtStyles.previewDivider, { backgroundColor: theme.colors.border }]} />
                             <View style={dtStyles.previewRow}>
                                 <Text style={[dtStyles.previewLabel, { color: theme.colors.textPrimary, fontWeight: '700' }]}>Total (Base + GST)</Text>
-                                <Text style={[dtStyles.previewValue, { color: theme.colors.textPrimary, fontWeight: '800' }]}>{formatCurrency(netSubtotal - overallDiscountAmount)}</Text>
+                                <Text style={[dtStyles.previewValue, { color: theme.colors.textPrimary, fontWeight: '800' }]}>{formatCurrency(toPay)}</Text>
                             </View>
                         </>
                     )}
@@ -1088,11 +1095,12 @@ export default function AdminGenerateInvoice({ route, navigation }) {
         if (!order) return;
         const prefilled = [];
         (order.partsUsed || []).forEach((p) => prefilled.push({ id: genId(), type: 'part', name: p.partName || '', quantity: String(p.quantity || 1), price: String(p.price || 0), discountType: p.discountType || 'None', discountValue: String(p.discountPrice || 0) }));
-        (order.serviceProvided || []).forEach((s) => prefilled.push({ id: genId(), type: 'service', name: s.serviceName || '', quantity: String(s.quantity || 1), price: String(s.price || 0), discountType: 'None', discountValue: '0' }));
+        (order.serviceProvided || []).forEach((s) => prefilled.push({ id: genId(), type: 'service', name: s.serviceName || '', quantity: String(s.quantity || 1), price: String(s.price || 0), discountType: s.discountType || 'None', discountValue: String(s.discountPrice || 0) }));
         if (prefilled.length > 0) { setItems(prefilled); setPrefilledCount(prefilled.length); }
         if (order.total?.referralDiscount) setReferralDiscount(String(order.total.referralDiscount));
         if (order.total?.discount) setOverallDiscountValue(String(order.total.discount));
-        if (order.total?.discountType) setOverallDiscountType(order.total.discountType === 'Percentage' ? 'percentage' : 'flat');
+        // The saved bill discount is always in rupees, also when it was typed as a percentage
+        if (order.total?.discount) setOverallDiscountType('flat');
         if (order.total?.sgstRate) setSgstRate(String(order.total.sgstRate));
         if (order.total?.cgstRate) setCgstRate(String(order.total.cgstRate));
         if (order.paymentStatus) setPaymentStatus(order.paymentStatus);
@@ -1185,18 +1193,17 @@ export default function AdminGenerateInvoice({ route, navigation }) {
         // GST-inclusive total after overall discount
         const gstInclusiveTotal = Math.max(0, netSubtotal - overallDiscountAmount);
 
-        // GST is INCLUSIVE — back-calculate base from the inclusive total
-        // e.g. if total = 100 and GST = 18%, base = 100 * (100 / (100 + 18)) = 84.75
-        // But user wants: base = total - (total * gstRate / 100)
-        // e.g. base = 100 - (100 * 18 / 100) = 82, GST = 18
+        // Prices include GST, so it is taken out of what the customer pays, after the coupon:
+        // 400 at 18% = 338.98 + 61.02. The server works it out the same way when the bill is saved.
+        const afterCoupon = Math.max(0, gstInclusiveTotal - couponEstimatedDiscount);
         const sgstRateNum = parseFloat(sgstRate) || 0;
         const cgstRateNum = parseFloat(cgstRate) || 0;
         const totalGstRate = sgstRateNum + cgstRateNum;
 
-        const totalGstAmount = gstInclusiveTotal * (totalGstRate / 100);
-        const sgstAmount = gstInclusiveTotal * (sgstRateNum / 100);
-        const cgstAmount = gstInclusiveTotal * (cgstRateNum / 100);
-        const baseAmount = Math.max(0, gstInclusiveTotal - totalGstAmount);
+        const baseAmount = afterCoupon / (1 + totalGstRate / 100);
+        const sgstAmount = baseAmount * (sgstRateNum / 100);
+        const cgstAmount = baseAmount * (cgstRateNum / 100);
+        const totalGstAmount = sgstAmount + cgstAmount;
 
         const refDisc = parseFloat(referralDiscount) || 0;
         // Grand total = base + GST (which equals gstInclusiveTotal)
@@ -1220,8 +1227,6 @@ export default function AdminGenerateInvoice({ route, navigation }) {
         };
     };
 
-    const totals = computedTotals();
-
     // Rough client-side preview of what the coupon will knock off — mirrors
     // the server (Controllers/couponController.js computeCouponDiscount),
     // applied against the raw items subtotal the way the backend does at
@@ -1240,6 +1245,8 @@ export default function AdminGenerateInvoice({ route, navigation }) {
         }
         return Math.min(parseFloat(couponInfo.discountValue) || 0, rawSubtotal);
     })();
+
+    const totals = computedTotals();
 
     const handleRemoveCoupon = () => {
         if (!order?._id || !couponInfo?.code) return;
@@ -1416,6 +1423,7 @@ export default function AdminGenerateInvoice({ route, navigation }) {
                                 setCgstRate={setCgstRate}
                                 netSubtotal={totals.netSubtotal}
                                 overallDiscountAmount={totals.overallDiscountAmount}
+                                couponDiscount={couponEstimatedDiscount}
                                 sgstAmount={totals.sgstAmount}
                                 cgstAmount={totals.cgstAmount}
                                 theme={theme}

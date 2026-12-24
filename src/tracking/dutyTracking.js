@@ -35,6 +35,18 @@ let pending = null;          // { state, promise } — collapses duplicate calls
 let chain = Promise.resolve();
 let alertedFor = null;       // show each permission problem once per app session, not on every refresh
 
+// Is an on-duty person offline because the phone does not give the location? Shown on the dashboard card.
+let locationOff = false;
+const watchers = new Set();
+export const isLocationOff = () => locationOff;
+export function onLocationOff(fn) { watchers.add(fn); return () => { watchers.delete(fn); }; }
+function setLocationOff(value) {
+    if (locationOff === value) return;
+    locationOff = value;
+    if (!value) alertedFor = null;                                 // explain again if it is switched off later
+    watchers.forEach((fn) => fn(value));
+}
+
 function explainDenied(e) {
     const bg = e.code === 'BACKGROUND_DENIED';
     if (alertedFor === e.code) return;
@@ -58,20 +70,23 @@ async function run(state) {
     if (state !== 'checked_in') {
         resetLocationDisclosureDecline();                          // next check-in shows the disclosure again
         await stopTracking();
+        setLocationOff(false);
         return { ok: true };
     }
 
-    if (await isTrackingActive()) return { ok: true };
+    if (await isTrackingActive() && !locationOff) return { ok: true };
 
     try {
         await ensureLocationPermissions();                         // 1. permissions
         await axiosClient.patch(STATUS_URL, { online: true });     // 2. make sure the server has us online (no-op if it already does)
         await startTracking();                                     // 3. start the (low-power) GPS task
+        setLocationOff(false);
         return { ok: true };
     } catch (e) {
         if (e?.code === 'LOCATION_DENIED' || e?.code === 'BACKGROUND_DENIED') {
             // Can't share location → be honest: show as offline to dispatch (no-op if already offline)
             axiosClient.patch(STATUS_URL, { online: false, reason: 'no_location' }).catch(() => { });
+            setLocationOff(true);
             explainDenied(e);
             return { ok: false, code: e.code };
         }

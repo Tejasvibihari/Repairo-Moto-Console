@@ -854,7 +854,7 @@ export default function CreateInvoiceScreen({ navigation, route }) {
     const [customer, setCustomer] = useState({ name: '', email: '', contactNo: '', address: '', city: '' });
     const [business, setBusiness] = useState({ gstin: '', businessName: '', businessAddress: '', businessCity: '', businessState: '', businessPincode: '' });
     const [vehicle, setVehicle] = useState({ brand: '', model: '', modelName: '', cc: '', bs: '' });
-    const [mechanic, setMechanic] = useState({ id: null, name: '', phone: '' });
+    const [chosenMechanics, setChosenMechanics] = useState([]); // [{ id, name, phone }]
     const [mechanics, setMechanics] = useState([]);          // from the database
     const [mechanicsLoading, setMechanicsLoading] = useState(true);
     useEffect(() => {
@@ -940,12 +940,10 @@ export default function CreateInvoiceScreen({ navigation, route }) {
             bs: veh.bs || '',
         });
 
-        // Mechanic
-        setMechanic({
-            id: existingInvoice.mechanic?.id || null,
-            name: existingInvoice.mechanic?.name || '',
-            phone: existingInvoice.mechanic?.phone || '',
-        });
+        // Mechanics (bills made before several were possible have only `mechanic`)
+        setChosenMechanics((existingInvoice.mechanics?.length ? existingInvoice.mechanics : [existingInvoice.mechanic])
+            .filter((m) => m?.name)
+            .map((m) => ({ id: m.id || null, name: m.name, phone: m.phone || '' })));
 
         // Parts & Services
         setParts(existingInvoice.partsUsed || []);
@@ -1047,7 +1045,7 @@ export default function CreateInvoiceScreen({ navigation, route }) {
         setCustomer({ name: '', email: '', contactNo: '', address: '', city: '' });
         setBusiness({ gstin: '', businessName: '', businessAddress: '', businessCity: '', businessState: '', businessPincode: '' });
         setVehicle({ brand: '', model: '', modelName: '', cc: '', bs: '' });
-        setMechanic({ id: null, name: '', phone: '' });
+        setChosenMechanics([]);
         setParts([]);
         setServices([]);
         setDiscount('');
@@ -1129,8 +1127,8 @@ export default function CreateInvoiceScreen({ navigation, route }) {
                     cc: vehicle.cc.trim() || undefined,
                     bs: vehicle.bs.trim() || undefined,
                 },
-                // sent even when empty, so clearing the name while editing really clears it
-                mechanic: { id: mechanic.id || null, name: mechanic.name.trim(), phone: mechanic.phone.trim() },
+                // sent even when empty, so removing everyone while editing really clears it
+                mechanics: chosenMechanics,
                 partsUsed: parts,
                 serviceProvided: services,
                 total: {
@@ -1326,18 +1324,33 @@ export default function CreateInvoiceScreen({ navigation, route }) {
                 </SectionCard>
 
                 {/* Mechanic */}
-                <SectionCard title="Mechanic" icon="person-outline" theme={theme}>
+                <SectionCard title="Mechanics" icon="person-outline" theme={theme}>
+                    {chosenMechanics.map((m, i) => (
+                        <View
+                            key={m.id || m.name}
+                            style={{ flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 14, marginBottom: 8 }}
+                        >
+                            <View style={{ flex: 1 }}>
+                                <Text style={{ color: theme.colors.textPrimary, fontSize: 14, fontWeight: '700' }}>{m.name}</Text>
+                                <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>{m.phone || 'No phone number'}</Text>
+                            </View>
+                            <TouchableOpacity
+                                onPress={() => setChosenMechanics((list) => list.filter((_, x) => x !== i))}
+                                hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${m.name}`}
+                            >
+                                <Ionicons name="close-circle" size={20} color={theme.colors.textMuted} />
+                            </TouchableOpacity>
+                        </View>
+                    ))}
                     <VehiclePickerField
-                        label="Mechanic" value={mechanic.name} placeholder="Select mechanic" theme={theme}
+                        label="Mechanic" value="" theme={theme}
+                        placeholder={chosenMechanics.length ? 'Add another mechanic' : 'Select mechanic'}
                         loading={mechanicsLoading}
-                        options={mechanics.map((m) => ({ id: m._id, label: m.name, phone: m.phone }))}
-                        onSelect={(o) => setMechanic(o ? { id: o.id, name: o.label, phone: o.phone || '' } : { id: null, name: '', phone: '' })}
+                        options={mechanics
+                            .filter((m) => !chosenMechanics.some((c) => c.id === m._id))
+                            .map((m) => ({ id: m._id, label: m.name, phone: m.phone }))}
+                        onSelect={(o) => o && setChosenMechanics((list) => [...list, { id: o.id, name: o.label, phone: o.phone || '' }])}
                     />
-                    {!!mechanic.name && (
-                        <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: -2 }}>
-                            {mechanic.phone ? `Contact: ${mechanic.phone}` : 'No phone number on file for this mechanic.'}
-                        </Text>
-                    )}
                 </SectionCard>
 
                 {/* Parts */}

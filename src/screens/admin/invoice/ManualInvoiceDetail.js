@@ -509,11 +509,13 @@ export default function ManualInvoiceDetail({ route, navigation }) {
                 {/* ── Mechanic ───────────────────────────────────────────────── */}
                 {!!invoice.mechanic?.name && (
                     <SectionCard C={C} isDark={isDark}>
-                        <SectionLabel label="MECHANIC" icon="account-wrench" C={C} />
-                        <Text style={[detailS.primaryName, { color: C.textPrimary }]}>{invoice.mechanic.name}</Text>
-                        {!!invoice.mechanic.phone && (
-                            <Text style={{ color: C.textSecondary, fontSize: 13, marginTop: 2 }}>{invoice.mechanic.phone}</Text>
-                        )}
+                        <SectionLabel label={invoice.mechanics?.length > 1 ? 'MECHANICS' : 'MECHANIC'} icon="account-wrench" C={C} />
+                        {(invoice.mechanics?.length ? invoice.mechanics : [invoice.mechanic]).map((m, i) => (
+                            <View key={m.id || m.name} style={i ? { marginTop: 10 } : null}>
+                                <Text style={[detailS.primaryName, { color: C.textPrimary }]}>{m.name}</Text>
+                                {!!m.phone && <Text style={{ color: C.textSecondary, fontSize: 13, marginTop: 2 }}>{m.phone}</Text>}
+                            </View>
+                        ))}
                     </SectionCard>
                 )}
 

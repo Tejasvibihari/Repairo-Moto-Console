@@ -32,7 +32,7 @@ export const BANK_DETAILS = {
     accountName: 'Shantram Private Limited',
     accountNumber: '36021607833',
     ifsc: 'SBIN0001513',
-    bankName: 'Bank of India',
+    bankName: 'State Bank of India',
     branch: 'PATLIPUTRA',
 };
 
@@ -121,19 +121,19 @@ export function numberToWordsIndian(num) {
 }
 
 // Unit price actually charged for a line.
-//  • Manual invoices store `effectivePrice` (and discountType 'percent'/'fixed').
-//  • Order invoices store `discountPrice` as the already-discounted unit price.
+// The server stores `effectivePrice` on every line. The rest is for older documents, where
+// `discountPrice` is the DISCOUNT (never the final price):
+//  • 'percent' / 'percentage' / 'Percentage' : percent off
+//  • 'flat' / 'amount' (manual bills, website): ₹ off one unit
+//  • 'Flat' or no type                       : ₹ off the whole line
 export const effectivePrice = (item) => {
-    if (item?.effectivePrice != null && safeNum(item.effectivePrice) > 0) return safeNum(item.effectivePrice);
+    if (safeNum(item?.effectivePrice) > 0) return safeNum(item.effectivePrice);
     const price = safeNum(item?.price);
     const disc = safeNum(item?.discountPrice);
-    // Manual invoices (web-created, no effectivePrice stored): discountPrice is a discount VALUE.
-    if ((item?.discountType === 'percent' || item?.discountType === 'flat') && disc > 0) {
-        return item.discountType === 'percent'
-            ? price * (1 - disc / 100)
-            : Math.max(price - disc, 0);
-    }
-    return disc > 0 && disc < price ? disc : price;
+    if (disc <= 0) return price;
+    if (/^percent/i.test(item?.discountType ?? '')) return Math.max(price * (1 - disc / 100), 0);
+    const perUnit = item?.discountType === 'flat' || item?.discountType === 'amount';
+    return Math.max(price - (perUnit ? disc : disc / Math.max(safeNum(item?.quantity), 1)), 0);
 };
 
 // How many table rows an item name needs (the description column fits ~46 chars/line).
@@ -193,6 +193,11 @@ function getMechanic(order) {
     let name = '—';
     let phone = '—';
     // Manual invoices: the mechanic is typed in while creating the invoice.
+    const several = (Array.isArray(order?.mechanics) ? order.mechanics : []).filter((m) => m?.name);
+    if (several.length) {
+        const list = (key) => several.map((m) => String(m[key] ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(', ');
+        return { name: list('name'), phone: list('phone') || '—' };
+    }
     const typed = order?.mechanic;
     if (typed && typeof typed === 'object' && String(typed.name ?? '').trim()) {
         return {

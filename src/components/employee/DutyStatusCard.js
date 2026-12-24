@@ -8,33 +8,37 @@
 //   signed out / not yet  → "You're Offline"
 //
 // The only way to go offline is the same as before attendance existed: take a break or sign out.
-import React from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, ActivityIndicator, Linking, StyleSheet } from 'react-native';
 import { showPopUp } from '../../utils/popupService';
 import { useSelector } from 'react-redux';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTodayAttendance } from '../../hooks/useAttendance';
-import { isTrackablePosition } from '../../tracking/dutyTracking';
+import { isLocationOff, isTrackablePosition, onLocationOff } from '../../tracking/dutyTracking';
 
 const COPY = {
     checked_in: { title: "You're Online", sub: 'Dispatch can see your location while you are on duty.' },
     on_break: { title: "You're Offline", sub: 'You are on a break. Tap "Resume Work" above to go online.' },
     checked_out: { title: "You're Offline", sub: "You've signed out for today." },
     not_marked: { title: "You're Offline", sub: 'Mark your attendance to go online.' },
+    no_location: { title: 'Location is off', sub: 'You are marked present, but offline. Allow location "all the time" to go online and start trips.' },
 };
 
 export default function DutyStatusCard({ theme }) {
     const user = useSelector((s) => s.auth.user);
     const navigation = useNavigation();
     const { state, busy, busyKind, startBreak } = useTodayAttendance();
+    const [locationOff, setLocationOff] = useState(isLocationOff());
+    useEffect(() => onLocationOff(setLocationOff), []);
     const c = theme.colors;
 
     if (!isTrackablePosition(user?.position)) return null;
     if (state === 'loading' || state === 'error') return null;
 
-    const online = state === 'checked_in';
-    const copy = COPY[state] || COPY.not_marked;
+    const noLocation = state === 'checked_in' && locationOff;
+    const online = state === 'checked_in' && !noLocation;
+    const copy = noLocation ? COPY.no_location : COPY[state] || COPY.not_marked;
     const dot = online ? c.success : c.textMuted;
 
     const goOffline = () =>
@@ -56,9 +60,14 @@ export default function DutyStatusCard({ theme }) {
 
             <View style={s.textWrap}>
                 <Text style={[s.title, { color: c.textPrimary }]}>{copy.title}</Text>
-                <Text style={[s.sub, { color: c.textMuted }]} numberOfLines={2}>{copy.sub}</Text>
+                <Text style={[s.sub, { color: c.textMuted }]} numberOfLines={4}>{copy.sub}</Text>
             </View>
 
+            {noLocation && (
+                <TouchableOpacity onPress={() => Linking.openSettings()} activeOpacity={0.85} style={[s.btn, { borderColor: c.primary }]}>
+                    <Text style={[s.btnText, { color: c.textPrimary }]}>Turn on</Text>
+                </TouchableOpacity>
+            )}
             {online && (
                 <TouchableOpacity
                     onPress={goOffline}

@@ -115,6 +115,7 @@ export default function EmployeeOrdersScreen() {
 
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
+    const [statusCounts, setStatusCounts] = useState(null);
     const hasMore = page < totalPages;
 
     const LIMIT = 10;
@@ -134,6 +135,7 @@ export default function EmployeeOrdersScreen() {
             setOrders((prev) => (replace ? fetched : [...prev, ...fetched]));
             setPage(pageNum);
             setTotalPages(data.pagination?.totalPages || 1);
+            setStatusCounts(data.statusCounts || null);
         } catch (err) {
             setError(err.response?.data?.message || 'Failed to load orders.');
         } finally {
@@ -217,7 +219,10 @@ export default function EmployeeOrdersScreen() {
         );
     };
 
-    const countForTab = (key) => orders.filter((o) => matchesTab(o, key)).length;
+    // Counted by the server over all orders, not only the loaded pages
+    const countForTab = (key) => (statusCounts
+        ? Object.entries(statusCounts).reduce((n, [status, count]) => (matchesTab({ status }, key) ? n + count : n), 0)
+        : orders.filter((o) => matchesTab(o, key)).length);
 
     const renderSectionHeader = useCallback(({ section }) => (
         <DateChip label={section.title} theme={theme} />

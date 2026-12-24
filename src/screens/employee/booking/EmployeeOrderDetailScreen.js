@@ -1809,6 +1809,7 @@ export default function EmployeeOrderDetail({ route, navigation }) {
             }));
             const services = items.filter(i => i.type === 'service').map(i => ({
                 serviceName: i.name, quantity: i.quantity, price: i.price,
+                discountType: i.discountType !== 'None' ? i.discountType : undefined,
                 discountPrice: i.discountValue || 0,
             }));
             await axiosClient.put(`/api/admin/order/bookings/${order._id}/update-parts`, { partsUsed: parts, serviceProvided: services });

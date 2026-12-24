@@ -16,6 +16,7 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10, optio
         totalItems: 0,
         itemsPerPage: initialLimit,
     });
+    const [statusCounts, setStatusCounts] = useState(null);   // every order, not only the loaded pages
     const [filters, setFiltersState] = useState(initialFilters);
     const [page, setPage] = useState(initialPage);
     const [limit, setLimit] = useState(initialLimit);
@@ -168,6 +169,7 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10, optio
                 totalItems: paginationData.totalItems || orders.length,
                 itemsPerPage: paginationData.itemsPerPage || limit,
             });
+            setStatusCounts(response.data.statusCounts || null);
         } catch (err) {
             if (err.name === 'AbortError' || err.code === 'ERR_CANCELED') return;
             setError(err.response?.data?.message || err.message || 'Failed to fetch orders');
@@ -339,6 +341,7 @@ const useOrder = (initialFilters = {}, initialPage = 1, initialLimit = 10, optio
         loading,
         error,
         pagination,
+        statusCounts,
         refetch,
         setPage: changePage,
         setLimit: changeLimit,

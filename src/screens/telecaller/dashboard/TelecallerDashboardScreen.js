@@ -114,6 +114,17 @@ export default function TelecallerDashboardScreen() {
                         ))}
                     </View>
 
+                    {data.analytics && (
+                        <View style={[styles.stat, { width: '100%', marginBottom: 14, backgroundColor: C.surface, borderColor: C.border, ...theme.shadow.soft }]}>
+                            <Text style={[styles.statLabel, { color: C.textSecondary }]}>Money received this month</Text>
+                            <Text style={[styles.statValue, { color: C.textPrimary }]}>₹{Math.round(data.analytics.revenue.total).toLocaleString('en-IN')}</Text>
+                            <Text style={[styles.statLabel, { color: C.textSecondary }]}>
+                                From your leads and invoices
+                                {data.analytics.revenue.bills.due > 0 ? `, ₹${Math.round(data.analytics.revenue.bills.due).toLocaleString('en-IN')} still to collect` : ''}
+                            </Text>
+                        </View>
+                    )}
+
                     <TouchableOpacity
                         onPress={() => navigation.navigate('LeadForm')}
                         activeOpacity={0.85}

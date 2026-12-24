@@ -302,7 +302,7 @@ const AdminManualOrderForm = ({ onSubmit, loading }) => {
                 )}
             </TouchableOpacity>
             {!isOther && (
-                <Modal visible={showPicker} transparent animationType="slide">
+                <Modal visible={showPicker} transparent animationType="slide" onRequestClose={() => setShowPicker(false)}>
                     <SafeAreaView style={modalStyles.overlay} edges={['bottom']}>
                         <View style={[modalStyles.container, { backgroundColor: colors.surface }]}>
                             <FlatList

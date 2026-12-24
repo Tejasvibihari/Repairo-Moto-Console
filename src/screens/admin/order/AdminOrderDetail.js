@@ -7,6 +7,7 @@ import {
 import { showPopUp } from '../../../utils/popupService';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSelector } from 'react-redux';
+import { useFocusEffect } from '@react-navigation/native';
 import { LightTheme, DarkTheme } from '../../../styles/Theme';
 import ScreenWrapper from '../../../components/common/ScreenWrapper';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
@@ -24,6 +25,7 @@ import useEmployee from '../../../hooks/useEmployee';
 import useVendor from '../../../hooks/useVendor';
 import useOrder from '../../../hooks/useOrder';
 import { getImageUrl } from '../../../utils/imageUtils';
+import { unitPrice } from '../../../utils/linePrice';
 import PopUp from '../../../components/common/PopUp';
 import MechanicRatingsCard from '../../../components/common/MechanicRatingCard';
 const { width } = Dimensions.get('window');
@@ -123,7 +125,7 @@ const ForceStatusModal = ({ visible, onClose, onConfirm, theme, currentStatus })
     const reasonInvalid = needsReason && reason.trim().length < 5;
 
     return (
-        <Modal transparent visible={visible} animationType="fade">
+        <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
             <View style={modalStyles.overlay}>
                 <View style={[modalStyles.container, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
                     <Text style={[modalStyles.title, { color: theme.colors.textPrimary }]}>⚠️ Force Update Status</Text>
@@ -219,7 +221,7 @@ const CodPaymentModal = ({
     };
 
     return (
-        <Modal transparent visible={visible} animationType="fade">
+        <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
             <View style={modalStyles.overlay}>
                 <View style={[modalStyles.container, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
                     <Text style={[modalStyles.title, { color: theme.colors.textPrimary }]}>💵 Mark Paid (COD)</Text>
@@ -558,7 +560,7 @@ const FullScreenImage = ({ visible, images, initialIndex, onClose, theme }) => {
 
     if (!visible) return null;
     return (
-        <Modal transparent visible={visible} animationType="fade">
+        <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
             <View style={[fullStyles.container, { backgroundColor: theme.colors.background }]}>
                 <TouchableOpacity style={fullStyles.closeBtn} onPress={onClose}>
                     <Ionicons name="close" size={28} color={theme.colors.textPrimary} />
@@ -636,8 +638,9 @@ const LocationMap = ({ coordinates, city, theme }) => {
                 style={mapStyles.map}
                 onMapReady={() => setMapReady(true)}
                 initialRegion={{ latitude: lat, longitude: lng, latitudeDelta: 0.01, longitudeDelta: 0.01 }}
-                zoomEnabled scrollEnabled pitchEnabled rotateEnabled
-                showsPointsOfInterest showsBuildings showsCompass showsScale zoomControlEnabled
+                // A picture of the place: dragging must scroll the page. "View on Map" opens the real map.
+                scrollEnabled={false} zoomEnabled={false} pitchEnabled={false} rotateEnabled={false}
+                toolbarEnabled={false}
             >
                 {mapReady && <Marker coordinate={{ latitude: lat, longitude: lng }} pinColor={theme.colors.primary} />}
             </MapView>
@@ -657,7 +660,7 @@ const mapStyles = StyleSheet.create({
     header: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderBottomWidth: StyleSheet.hairlineWidth },
     iconWrap: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
     placeName: { flex: 1, fontSize: 12.5, fontWeight: '600', lineHeight: 17 },
-    map: { width: '100%', height: 320 },
+    map: { width: '100%', height: 160 },
     footer: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth },
     coordText: { fontSize: 11, fontWeight: '500', letterSpacing: 0.3, flex: 1 },
     viewMapBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16 },
@@ -880,7 +883,6 @@ export default function AdminOrderDetail({ route, navigation }) {
     const fetchOrder = useCallback(async () => {
         if (!orderIdParam) { setLoading(false); return; }
         try {
-            setLoading(true);
             const response = await axiosClient.get(`/api/admin/order/getorderbyid/${orderIdParam}`);
             setOrder(response.data);
         } catch (err) {
@@ -896,7 +898,8 @@ export default function AdminOrderDetail({ route, navigation }) {
         setRefreshing(false);
     }, [fetchOrder]);
 
-    useEffect(() => { fetchOrder(); }, [fetchOrder]);
+    // Also when coming back from the bill screen
+    useFocusEffect(useCallback(() => { fetchOrder(); }, [fetchOrder]));
 
     useEffect(() => {
         Animated.parallel([
@@ -1059,9 +1062,9 @@ export default function AdminOrderDetail({ route, navigation }) {
 
     const getEffectiveItem = (item, isPart = true) => {
         const price = item.price || 0;
-        const discount = item.discountPrice || 0;
-        const effective = price - discount;
         const quantity = item.quantity || 1;
+        const effective = unitPrice(item);
+        const discount = price - effective;
         return {
             name: isPart ? item.partName : item.serviceName,
             quantity,

@@ -35,8 +35,9 @@ export const authService = {
             url = '/api/admin/me';
             userKey = 'user';
         } else if (role === 'vendor') {
-            url = '/api/vendor/me';
-            userKey = 'vendor';
+            // Vendors have no profile address on the server: this only checks that the sign-in is still valid
+            await axiosClient.get('/api/vendor/auth/me');
+            return { data: { token, user } };
         } else {
             // For employee sub-roles (mechanic, delivery, operational_manager, telecaller, employee)
             url = '/api/employee/auth/me';

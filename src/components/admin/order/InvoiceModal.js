@@ -1,3 +1,4 @@
+import { isDiscounted, unitPrice } from '../../../utils/linePrice';
 import { useState } from 'react';
 import {
     Modal,
@@ -85,18 +86,15 @@ export default function InvoiceModal({ visible, invoice, order, onClose, theme, 
     const isFullWallet = pd.method === 'referral';
 
     // ── Per-item discount helper ───────────────────────────────────────────────
-    const hasItemDiscount = (item) =>
-        safeNum(item.discountPrice) > 0 &&
-        safeNum(item.discountPrice) < safeNum(item.price);
+    const hasItemDiscount = isDiscounted;
 
-    const effectivePrice = (item) =>
-        hasItemDiscount(item) ? safeNum(item.discountPrice) : safeNum(item.price);
+    const effectivePrice = unitPrice;
     const formatDate = (iso) => {
         if (!iso) return '—';
         return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
     };
     return (
-        <Modal transparent visible={visible} animationType="slide" statusBarTranslucent>
+        <Modal transparent visible={visible} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
             <View style={[invM.container, { backgroundColor: isDark ? '#0F0E0B' : '#F5F2EB' }]}>
 
                 {/* ── Header ───────────────────────────────────────────────── */}

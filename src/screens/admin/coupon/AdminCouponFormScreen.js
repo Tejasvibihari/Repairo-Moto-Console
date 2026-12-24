@@ -134,6 +134,15 @@ const segStyles = StyleSheet.create({
 // ─── Field wrapper ──────────────────────────────────────────────────────────────
 const Field = ({ children }) => <View style={{ marginBottom: 18, zIndex: 1 }}>{children}</View>;
 
+const SERVICE_TYPES = { scheduled: 'Schedule Repair', emergency: 'Emergency Repair' };
+const serviceTypeOf = (coupon) => {
+    const types = coupon?.applicableServiceTypes || [];
+    return types.length === 1 ? Object.keys(SERVICE_TYPES).find((k) => SERVICE_TYPES[k] === types[0]) || 'all' : 'all';
+};
+// The calendar day in India (YYYY-MM-DD) of a saved date
+const indiaDay = (date) => (date ? new Date(new Date(date).getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10) : '');
+const isDay = (str) => /^\d{4}-\d{2}-\d{2}$/.test(str) && !isNaN(new Date(`${str}T00:00:00Z`).getTime());
+
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 // route.params.coupon = existing coupon doc for edit mode (optional)
 export default function AdminCouponFormScreen({ navigation, route }) {
@@ -156,14 +165,14 @@ export default function AdminCouponFormScreen({ navigation, route }) {
     const [discountValue, setDiscountValue] = useState(editCoupon?.discountValue?.toString() ?? '');
     const [maxDiscountAmount, setMaxDiscountAmount] = useState(editCoupon?.maxDiscountAmount?.toString() ?? '');
     const [minOrderAmount, setMinOrderAmount] = useState(editCoupon?.minOrderAmount?.toString() ?? '');
-    const [serviceType, setServiceType] = useState(editCoupon?.serviceType ?? 'all'); // 'all' | 'scheduled' | 'emergency'
-    const [usageLimit, setUsageLimit] = useState(editCoupon?.usageLimit?.toString() ?? '');
-    const [perUserLimit, setPerUserLimit] = useState(editCoupon?.perUserLimit?.toString() ?? '');
+    const [serviceType, setServiceType] = useState(serviceTypeOf(editCoupon)); // 'all' | 'scheduled' | 'emergency'
+    const [usageLimit, setUsageLimit] = useState((editCoupon?.usageLimitTotal || editCoupon?.usageLimit || '').toString());
+    const [perUserLimit, setPerUserLimit] = useState((editCoupon?.usageLimitPerUser || editCoupon?.perUserLimit || '').toString());
     const [validFrom, setValidFrom] = useState(
-        editCoupon?.validFrom ? new Date(editCoupon.validFrom).toISOString().slice(0, 10) : ''
+        indiaDay(editCoupon?.validFrom)
     );
     const [validUntil, setValidUntil] = useState(
-        editCoupon?.validUntil ? new Date(editCoupon.validUntil).toISOString().slice(0, 10) : ''
+        indiaDay(editCoupon?.validUntil)
     );
     const [isActive, setIsActive] = useState(editCoupon?.isActive ?? true);
 
@@ -188,12 +197,6 @@ export default function AdminCouponFormScreen({ navigation, route }) {
         Animated.spring(badgeScale, { toValue: 1, speed: 20, bounciness: 10, delay: 200, useNativeDriver: true }).start();
     }, []);
 
-    const parseDate = (str) => {
-        if (!str) return undefined;
-        const d = new Date(`${str}T00:00:00`);
-        return isNaN(d.getTime()) ? undefined : d.toISOString();
-    };
-
     const validate = () => {
         if (!code.trim()) return 'Coupon code is required.';
         if (!discountValue || isNaN(Number(discountValue)) || Number(discountValue) <= 0) {
@@ -202,8 +205,8 @@ export default function AdminCouponFormScreen({ navigation, route }) {
         if (discountType === 'percentage' && Number(discountValue) > 100) {
             return 'Percentage discount cannot exceed 100.';
         }
-        if (validFrom && isNaN(new Date(validFrom).getTime())) return 'Valid from date is invalid. Use YYYY-MM-DD.';
-        if (validUntil && isNaN(new Date(validUntil).getTime())) return 'Valid until date is invalid. Use YYYY-MM-DD.';
+        if (validFrom && !isDay(validFrom)) return 'Valid from date is invalid. Use YYYY-MM-DD.';
+        if (validUntil && !isDay(validUntil)) return 'Valid until date is invalid. Use YYYY-MM-DD.';
         return null;
     };
 
@@ -218,16 +221,16 @@ export default function AdminCouponFormScreen({ navigation, route }) {
         try {
             const payload = {
                 code: code.trim().toUpperCase(),
-                description: description.trim() || undefined,
+                description: description.trim(),
                 discountType,
                 discountValue: Number(discountValue),
-                maxDiscountAmount: maxDiscountAmount ? Number(maxDiscountAmount) : undefined,
-                minOrderAmount: minOrderAmount ? Number(minOrderAmount) : undefined,
-                serviceType: serviceType === 'all' ? undefined : serviceType,
-                usageLimit: usageLimit ? Number(usageLimit) : undefined,
-                perUserLimit: perUserLimit ? Number(perUserLimit) : undefined,
-                validFrom: parseDate(validFrom),
-                validUntil: parseDate(validUntil),
+                maxDiscountAmount: maxDiscountAmount ? Number(maxDiscountAmount) : null,
+                minOrderAmount: Number(minOrderAmount) || 0,
+                applicableServiceTypes: SERVICE_TYPES[serviceType] ? [SERVICE_TYPES[serviceType]] : [],
+                usageLimitTotal: usageLimit ? Number(usageLimit) : null,
+                usageLimitPerUser: perUserLimit ? Number(perUserLimit) : null,
+                validFrom: validFrom || null,       // plain days: the server counts the whole last day, in India time
+                validUntil: validUntil || null,
                 isActive,
             };
 

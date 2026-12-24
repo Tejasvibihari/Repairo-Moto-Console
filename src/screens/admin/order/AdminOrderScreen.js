@@ -1,5 +1,5 @@
 // src/screens/admin/order/AdminOrderScreen.js
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
     View,
     Text,
@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSelector } from 'react-redux';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 
 import TabScreenWrapper from '../../../components/common/TabScreenWrapper';
 import AdminOrderCard from '../../../components/admin/order/AdminOrderCard';
@@ -278,6 +278,7 @@ const AdminOrderScreen = () => {
         loading,
         error,
         pagination,
+        statusCounts: allCounts,
         filters,
         setFilters,
         loadMore,
@@ -316,6 +317,15 @@ const AdminOrderScreen = () => {
         });
         return out;
     }, [sortedData, dateSortActive]);
+
+    // Coming back from an order: show its new status and payment
+    const refetchRef = useRef(refetch);
+    refetchRef.current = refetch;
+    const firstFocus = useRef(true);
+    useFocusEffect(useCallback(() => {
+        if (firstFocus.current) firstFocus.current = false;
+        else refetchRef.current();
+    }, []));
 
     const filterBadgeCount = activeFilterCount(filters);
     const handleRefresh = useCallback(async () => {
@@ -359,15 +369,13 @@ const AdminOrderScreen = () => {
         />
     ), []);
 
-    // Status counts (based on original data, unaffected by sorting)
+    // Counted by the server over all orders
     const statusCounts = {
-        pending: data.filter(o => o.status === 'Pending').length,
-        in_progress: data.filter(o => o.status === 'In Progress').length,
-        mechanic_assigned: data.filter(o => o.status === 'Mechanic Assigned').length,
-        completed: data.filter(o => o.status === 'Completed').length,
-        invoice_generated: data.filter(o => o.status === 'Invoice Generated').length,
-        cancelled: data.filter(o => o.status === 'Cancelled').length,
+        pending: allCounts?.Pending ?? 0,
+        mechanic_assigned: ['Mechanic Assigned', 'Mechanic Start', 'Mechanic Arrived'].reduce((n, st) => n + (allCounts?.[st] || 0), 0),
+        completed: allCounts?.Completed ?? 0,
     };
+    const totalOrders = Object.values(allCounts || {}).reduce((n, v) => n + v, 0);
 
     const ListHeader = (
         <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
@@ -380,7 +388,7 @@ const AdminOrderScreen = () => {
             />
             <StatusPills active={statusPill} onSelect={handleStatusPill} theme={theme} />
             <View style={{ height: 14 }} />
-            <SummaryStrip pagination={pagination} statusCounts={statusCounts} theme={theme} />
+            <SummaryStrip pagination={{ ...pagination, totalItems: totalOrders || pagination.totalItems }} statusCounts={statusCounts} theme={theme} />
         </View>
     );
 
