@@ -8,7 +8,7 @@ export default ({ config }) => {
     ...config,
     "name": "Console Repairo Moto",
     "slug": "repairo-moto-console",
-    version: "2.0.4",
+    version: "2.0.5",
     orientation: "portrait",
     icon: "./assets/console.png",
     userInterfaceStyle: "automatic",
