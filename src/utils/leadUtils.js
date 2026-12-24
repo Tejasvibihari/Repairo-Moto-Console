@@ -4,11 +4,6 @@ import { showPopUp } from './popupService';
 
 // ── Role / identity ───────────────────────────────────────────────────────────
 
-// The login response stores `role: 'employee'` for every staff member; the
-// real job title lives in `position` (see server/Models/employeeModel.js).
-export const isTelecaller = (user) =>
-    String(user?.position || '').trim().toLowerCase() === 'telecaller';
-
 // Must match how the server builds `leadBy` (Middleware/authAdmin.js).
 export const getLeadByName = (user) => {
     const full = `${user?.firstName || ''} ${user?.lastName || ''}`.trim();

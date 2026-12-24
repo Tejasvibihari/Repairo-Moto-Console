@@ -63,6 +63,7 @@ export default ({ config }) => {
         "FOREGROUND_SERVICE_LOCATION",
         "POST_NOTIFICATIONS",
       ],
+      // Starting value only: Expo (EAS) keeps the real number and adds 1 on every production build (see eas.json)
       versionCode: 10,
       googleServicesFile: "./google-services.json",
       config: {

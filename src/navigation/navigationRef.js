@@ -5,7 +5,7 @@
 // attached to a container, so tapping a push notification did nothing.
 import { createNavigationContainerRef } from '@react-navigation/native';
 import { ROLE_CATEGORY } from '../constants/roles';
-import { isTelecaller } from '../utils/leadUtils';
+import { can, isStaffUser } from '../utils/access';
 import axiosClient from '../services/axiosClient';
 
 export const navigationRef = createNavigationContainerRef();
@@ -22,7 +22,7 @@ export const ORDER_NOTIFICATION_TYPES = [
  * Open the right order screen for whoever is logged in.
  * Returns true if navigation happened, false if it could not (not ready / no screen for this role).
  */
-export async function openOrderFromNotification(user, { orderId, screenOrderId }) {
+export async function openOrderFromNotification(user, { orderId, screenOrderId, job }) {
     if (!orderId || !navigationRef.isReady()) return false;
 
     const role = String(user?.role || '').toLowerCase();
@@ -46,11 +46,22 @@ export async function openOrderFromNotification(user, { orderId, screenOrderId }
         }
     }
 
-    // Telecallers have no order-detail screen in their navigator
-    if (isTelecaller(user)) return false;
+    if (!isStaffUser(user)) return false;
 
-    navigationRef.navigate('AdminHome', { screen: 'EmployeeOrderDetail', params: { orderId, screenOrderId } });
-    return true;
+    // Staff: whichever order screen their role has
+    if (can(user, 'orders.view')) {
+        navigationRef.navigate('AdminHome', { screen: 'AdminOrderDetail', params: { orderId, screenOrderId } });
+        return true;
+    }
+    if (can(user, 'jobs.work') && (job || !can(user, 'orders.assigned'))) {
+        navigationRef.navigate('AdminHome', { screen: 'StaffTabs', pop: true, params: { screen: 'Jobs' } });
+        return true;
+    }
+    if (can(user, 'orders.assigned')) {
+        navigationRef.navigate('AdminHome', { screen: 'EmployeeOrderDetail', params: { orderId, screenOrderId } });
+        return true;
+    }
+    return false;
 }
 
 /**

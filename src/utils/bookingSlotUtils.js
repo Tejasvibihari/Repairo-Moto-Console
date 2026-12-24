@@ -1,4 +1,5 @@
 // Pure helpers for the Booking Slots screens (no React / React Native imports → easy to test).
+import { can } from './access';
 
 export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const MAX_GENERATED = 48;          // server limit per "generate" call
@@ -70,11 +71,5 @@ export const previewGenerated = ({ startTime, endTime, interval }) => {
     return { valid: true, count: slots.length, first: slots[0], last: slots[slots.length - 1], slots };
 };
 
-// ── who may manage slots (mirrors server `requireAdminOrManager`) ───────────────
-const normalizeRole = (v) => String(v || '').trim().toLowerCase().replace(/_/g, ' ');
-const MANAGER_ROLES = ['manager', 'operational manager', 'ops manager'];
-
-export const canManageBookingSlots = (role, user) => {
-    if (normalizeRole(role) === 'admin') return true;
-    return [role, user?.position].map(normalizeRole).some((v) => MANAGER_ROLES.includes(v));
-};
+// ── who may manage slots (decided by the role) ───────────────
+export const canManageBookingSlots = (role, user) => can(user, 'slots.manage');

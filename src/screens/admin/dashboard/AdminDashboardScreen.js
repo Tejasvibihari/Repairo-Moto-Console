@@ -18,7 +18,7 @@ import TabScreenWrapper from '../../../components/common/TabScreenWrapper';
 import { useNavigation } from '@react-navigation/native';
 import axiosClient from '../../../services/axiosClient';
 import AttendanceCard from '../../../components/employee/AttendanceCard';
-import { isManagerStaff } from '../../../utils/attendanceUtils';
+import { isStaffUser } from '../../../utils/access';
 import DashboardFilterSheet, {
     PERIOD_OPTIONS,
     DEFAULT_FILTERS,
@@ -752,7 +752,7 @@ export default function AdminDashboardScreen() {
     const theme = mode === 'dark' ? DarkTheme : LightTheme;
     const insets = useSafeAreaInsets();
     const user = useSelector((s) => s.auth.user);
-    const canMarkAttendance = isManagerStaff(user);
+    const canMarkAttendance = isStaffUser(user);
 
     const [filters, setFilters] = useState(DEFAULT_FILTERS);
     const [options, setOptions] = useState(null);
@@ -856,7 +856,7 @@ export default function AdminDashboardScreen() {
                     />
                 }
             >
-                {/* Managers / operational managers mark their own attendance here */}
+                {/* Staff mark their own attendance here (admins have none) */}
                 {canMarkAttendance && <AttendanceCard theme={theme} style={{ marginBottom: 0 }} />}
 
                 {/* ── Filters ── */}

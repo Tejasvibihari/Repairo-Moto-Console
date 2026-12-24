@@ -16,10 +16,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDispatch, useSelector } from 'react-redux';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LightTheme, DarkTheme } from '../styles/Theme';
-import { logout, selectUserRole } from '../store/slices/authSlice';
+import { logout } from '../store/slices/authSlice';
 import { getImageUrl } from '../utils/imageUtils';
-import { ROLE_CATEGORY } from '../constants/roles';
-import { isTelecaller } from '../utils/leadUtils';
+import { can, isAdminUser, isStaffUser, roleNameOf } from '../utils/access';
+import { menuFor, openMenuItem } from './menu';
 
 import AdminBannerNavigator from './AdminBannerNavigator';
 import AdminNotificationNavigator from './AdminNotificationNavigator';
@@ -29,8 +29,7 @@ import PopUp from '../components/common/PopUp';
 
 // Screen imports (Role-specific Bottom Navigators)
 import AdminNavigator from './admin/AdminNavigator';
-import EmployeeNavigator from './employee/EmployeeNavigator';
-import TelecallerNavigator from './telecaller/TelecallerNavigator';
+import StaffNavigator from './staff/StaffNavigator';
 import VendorNavigator from './vendor/VendorNavigator';
 import VendorTerms from '../screens/vendor/terms/VendorTerms';
 
@@ -57,96 +56,13 @@ import { prewarmLocation, resetLocationCache } from '../utils/attendanceLocation
 
 const Drawer = createDrawerNavigator();
 
-const normalizeRoleValue = (value) => String(value || '').trim().toLowerCase().replace(/_/g, ' ');
+const TERMS = (name) => [{ name, label: 'Terms & Conditions', icon: 'document-text-outline', iconActive: 'document-text', lib: 'ion' }];
 
-const hasManagerAdminAccess = (role, user) => {
-    const roleValues = [role, user?.position].map(normalizeRoleValue);
-    return roleValues.some((value) => ['manager', 'operational manager', 'ops manager'].includes(value));
-};
-
-// ─── Role conditional data ──────────────────────────────────────────────────────────
-const getDrawerConfig = (role, user) => {
-    let HomeNav = AdminNavigator;
-    let group1 = [];
-    let group2 = [];
-
-    const normalizedRole = role ? role.toLowerCase() : '';
-    const category = ROLE_CATEGORY[normalizedRole] || normalizedRole;
-    const isManager = hasManagerAdminAccess(role, user);
-
-    const isAuthorizedChatEmployee = category === 'employee' ?
-        ['manager', 'operational manager', 'telecaller'].includes(user?.position?.toLowerCase()) : false;
-
-    if (category === 'admin' || isManager) {
-        HomeNav = AdminNavigator;
-        group1 = [
-            { section: 'Workspace', name: 'Dashboard', label: 'Dashboard', icon: 'home-outline', iconActive: 'home', lib: 'ion' },
-            { name: 'Orders', label: 'Orders', icon: 'receipt-outline', iconActive: 'receipt', lib: 'ion' },
-            { section: 'Billing', name: 'CreateInvoice', label: 'Create Invoice', icon: 'add-circle-outline', iconActive: 'add-circle', lib: 'ion' },
-            { name: 'Invoices', label: 'Invoices', icon: 'document-text-outline', iconActive: 'document-text', lib: 'ion' },
-            { section: 'Communication & Growth', name: 'AdminLeads', label: 'Leads', icon: 'people-outline', iconActive: 'people', lib: 'ion' },
-            { name: 'Coupons', label: 'Coupons', icon: 'pricetag-outline', iconActive: 'pricetag', lib: 'ion' },
-            { name: 'Banners', label: 'Banners', icon: 'images-outline', iconActive: 'images', lib: 'ion' },
-            { name: 'AdminNotifications', label: 'Send Notifications', icon: 'megaphone-outline', iconActive: 'megaphone', lib: 'ion' },
-            { name: 'AdminSupport', label: 'Chat Support', icon: 'chatbubbles-outline', iconActive: 'chatbubbles', lib: 'ion' },
-            { section: 'Operations', name: 'LiveMechanics', label: 'Live Tracking', icon: 'locate-outline', iconActive: 'locate', lib: 'ion' },
-            // Managers mark their own attendance too (admins have no attendance of their own)
-            ...(isManager ? [{ name: 'Attendance', label: 'My Attendance', icon: 'finger-print-outline', iconActive: 'finger-print', lib: 'ion' }] : []),
-            ...(isManager ? [] : [{ name: 'AttendanceReport', label: 'Employee Attendance', icon: 'calendar-outline', iconActive: 'calendar', lib: 'ion' }]),
-            { name: 'StaffOverview', label: 'Staff Overview', icon: 'stats-chart-outline', iconActive: 'stats-chart', lib: 'ion' },
-            { name: 'ShopStatus', label: 'Shop Status', icon: 'storefront-outline', iconActive: 'storefront', lib: 'ion' },
-            { name: 'BookingSlots', label: 'Booking Slots', icon: 'time-outline', iconActive: 'time', lib: 'ion' },
-            { name: 'ManageServices', label: 'Services', icon: 'hammer-outline', iconActive: 'hammer', lib: 'ion' },
-            { section: 'Settings', name: 'AttendanceSettings', label: 'Attendance Alerts', icon: 'finger-print-outline', iconActive: 'finger-print', lib: 'ion' },
-            { name: 'WhatsAppAlerts', label: 'WhatsApp Alerts', icon: 'logo-whatsapp', iconActive: 'logo-whatsapp', lib: 'ion' },
-            { name: 'AdminReferrals', label: 'Referral Wallets', icon: 'gift-outline', iconActive: 'gift', lib: 'ion' },
-            { name: 'AdminSettings', label: 'Settings', icon: 'settings-outline', iconActive: 'settings', lib: 'ion' },
-        ];
-    } else if (category === 'employee') {
-        // Employee default — telecallers get their own lead-management section
-        HomeNav = isTelecaller(user) ? TelecallerNavigator : EmployeeNavigator;
-        // Home → straight to the dashboard, even from a deep screen (an order, a lead, Attendance...).
-        // Mechanics/delivery/managers land on EmployeeTabs → Dashboard, telecallers on TelecallerTabs → Dashboard.
-        // `pop: true` (React Navigation v7) returns to the existing tabs instead of stacking a second copy
-        // on top of e.g. an open order detail.
-        const homeTabs = isTelecaller(user) ? 'TelecallerTabs' : 'EmployeeTabs';
-        group1.push({
-            section: 'Work', name: 'Home', label: 'Home', icon: 'home-outline', iconActive: 'home', lib: 'ion',
-            activeRoute: 'AdminHome',      // highlighted whenever the user is anywhere inside the home navigator
-            target: { route: 'AdminHome', params: { screen: homeTabs, pop: true, params: { screen: 'Dashboard' } } },
-        });
-        // Every employee marks attendance from here
-        group1.push({ name: 'Attendance', label: 'Attendance', icon: 'finger-print-outline', iconActive: 'finger-print', lib: 'ion' });
-        if (isTelecaller(user)) {
-            group1.push({ section: 'Billing', name: 'CreateInvoice', label: 'Create Invoice', icon: 'receipt-outline', iconActive: 'receipt', lib: 'ion' },
-                { name: 'Invoices', label: 'Invoices', icon: 'document-text-outline', iconActive: 'document-text', lib: 'ion' },
-
-            );
-        }
-
-        if (isAuthorizedChatEmployee) {
-            group1.push({ section: 'Communication', name: 'AdminSupport', label: 'Chat Support', icon: 'chatbubbles-outline', iconActive: 'chatbubbles', lib: 'ion' });
-        }
-        // group1 = [
-        //     { name: 'Dashboard', label: 'Dashboard', icon: 'home-outline', iconActive: 'home', lib: 'ion' },
-        //     { name: 'Orders', label: 'Orders', icon: 'list-outline', iconActive: 'list', lib: 'ion' },
-        // ];
-        group2 = [
-            { name: 'EmployeeTerms', label: 'Terms & Conditions', icon: 'document-text-outline', iconActive: 'document-text', lib: 'ion' },
-        ];
-    }
-    else {
-        HomeNav = VendorNavigator;
-        // group1 = [
-        //     { name: 'Home', label: 'Vendor Hub', icon: 'briefcase-outline', iconActive: 'briefcase', lib: 'ion' },
-        //     { name: 'Orders', label: 'Manage Orders', icon: 'construct-outline', iconActive: 'construct', lib: 'ion' },
-        // ];
-        group2 = [
-            { name: 'VendorTerms', label: 'Terms & Conditions', icon: 'document-text-outline', iconActive: 'document-text', lib: 'ion' },
-        ];
-    }
-
-    return { HomeNav, GROUP_1: group1, GROUP_2: group2 };
+// The menu itself lives in ./menu.js and follows the person's permissions.
+const getDrawerConfig = (user) => {
+    if (isAdminUser(user)) return { HomeNav: AdminNavigator, GROUP_1: menuFor(user), GROUP_2: [] };
+    if (isStaffUser(user)) return { HomeNav: StaffNavigator, GROUP_1: menuFor(user), GROUP_2: TERMS('EmployeeTerms') };
+    return { HomeNav: VendorNavigator, GROUP_1: [], GROUP_2: TERMS('VendorTerms') };
 };
 
 
@@ -236,7 +152,12 @@ function CustomDrawerContent(props) {
     const theme = mode === 'dark' ? DarkTheme : LightTheme;
     const isDark = mode === 'dark';
 
-    const activeRouteName = state.routes[state.index]?.name ?? 'Home';
+    // Tabs live inside AdminHome, so look one level deeper for the active one
+    const activeRoute = state.routes[state.index];
+    const homeState = activeRoute?.name === 'AdminHome' ? activeRoute.state?.routes?.[0]?.state : null;
+    const activeRouteName = activeRoute?.name === 'AdminHome'
+        ? homeState?.routes?.[homeState.index ?? 0]?.name ?? 'Dashboard'
+        : activeRoute?.name;
 
     const logoOpacity = useRef(new Animated.Value(0)).current;
     const headerTransY = useRef(new Animated.Value(-12)).current;
@@ -259,14 +180,7 @@ function CustomDrawerContent(props) {
 
     const navigate = (item) => {
         navigation.closeDrawer();
-        if (item.target) {
-            // explicit destination (e.g. employee "Home" → their dashboard tab)
-            navigation.navigate(item.target.route, item.target.params);
-        } else if (['Dashboard', 'Orders', 'Brands'].includes(item.name)) {
-            navigation.navigate('AdminHome', { screen: item.name });
-        } else {
-            navigation.navigate(item.name);
-        }
+        openMenuItem(navigation, item, user);
     };
 
     const s = drawerStyles(theme, isDark, insets);
@@ -300,6 +214,7 @@ function CustomDrawerContent(props) {
                     <Text style={[s.userName, { color: theme.colors.textPrimary }]} numberOfLines={1}>
                         {fullName}
                     </Text>
+                    <Text style={{ color: theme.colors.textMuted, fontSize: 12.5, fontWeight: '600' }} numberOfLines={1}>{roleNameOf(user)}</Text>
                 </View>
             </Animated.View>
 
@@ -315,7 +230,7 @@ function CustomDrawerContent(props) {
                             {item.section && <NavSectionLabel label={item.section} theme={theme} />}
                             <NavItem
                                 item={item}
-                                isActive={activeRouteName === (item.activeRoute || item.name)}
+                                isActive={activeRouteName === item.name}
                                 theme={theme}
                                 isDark={isDark}
                                 onPress={() => navigate(item)}
@@ -332,7 +247,7 @@ function CustomDrawerContent(props) {
                         <NavItem
                             key={item.name}
                             item={item}
-                            isActive={activeRouteName === (item.activeRoute || item.name)}
+                            isActive={activeRouteName === item.name}
                             theme={theme}
                             isDark={isDark}
                             onPress={() => navigate(item)}
@@ -427,18 +342,17 @@ function drawerStyles(theme, isDark, insets) {
 
 // ─── Drawer Navigator ─────────────────────────────────────────────────────────
 export default function DrawerNavigator() {
-    const role = useSelector(selectUserRole);
     const mode = useSelector((s) => s.theme?.mode || 'light');
     const theme = mode === 'dark' ? DarkTheme : LightTheme;
     const isDark = mode === 'dark';
 
     const user = useSelector((s) => s.auth.user);
-    const roleConfig = getDrawerConfig(role, user);
+    const roleConfig = getDrawerConfig(user);
 
     // Employees: get the phone's location ready as soon as the app opens, so marking
     // attendance later is instant (permission is asked here too, not at tap time).
-    const roleName = role ? role.toLowerCase() : '';
-    const isEmployee = (ROLE_CATEGORY[roleName] || roleName) === 'employee';
+    const isEmployee = isStaffUser(user);
+    const allow = (permission) => can(user, permission);
     useEffect(() => {
         if (isEmployee) prewarmLocation();
     }, [isEmployee]);
@@ -470,29 +384,29 @@ export default function DrawerNavigator() {
             }}
         >
             <Drawer.Screen name="AdminHome" component={HomeNavComponent} />
-            <Drawer.Screen name="AdminSupport" component={AdminSupportNavigator} />
+            {allow('chat.reply') && <Drawer.Screen name="AdminSupport" component={AdminSupportNavigator} />}
 
-            <Drawer.Screen name="AdminSettings" component={AdminSettingsScreen} />
-            <Drawer.Screen name="ShopStatus" component={ShopStatusScreen} />
-            <Drawer.Screen name="BookingSlots" component={BookingSlotsScreen} />
-            <Drawer.Screen name="ManageServices" component={ManageServicesScreen} />
-            <Drawer.Screen name="AttendanceSettings" component={AttendanceSettingsScreen} />
-            <Drawer.Screen name="WhatsAppAlerts" component={WhatsAppAlertsScreen} />
-            <Drawer.Screen name="AdminReferrals" component={AdminReferralScreen} />
-            <Drawer.Screen name="AttendanceReport" component={AdminAttendanceScreen} />
-            <Drawer.Screen name="StaffOverview" component={StaffOverviewScreen} />
+            {allow('settings.manage') && <Drawer.Screen name="AdminSettings" component={AdminSettingsScreen} />}
+            {allow('shop.manage') && <Drawer.Screen name="ShopStatus" component={ShopStatusScreen} />}
+            {allow('slots.manage') && <Drawer.Screen name="BookingSlots" component={BookingSlotsScreen} />}
+            {allow('services.manage') && <Drawer.Screen name="ManageServices" component={ManageServicesScreen} />}
+            {allow('attendance.manage') && <Drawer.Screen name="AttendanceSettings" component={AttendanceSettingsScreen} />}
+            {allow('whatsapp.manage') && <Drawer.Screen name="WhatsAppAlerts" component={WhatsAppAlertsScreen} />}
+            {allow('referrals.manage') && <Drawer.Screen name="AdminReferrals" component={AdminReferralScreen} />}
+            {allow('attendance.manage') && <Drawer.Screen name="AttendanceReport" component={AdminAttendanceScreen} />}
+            {allow('staff.overview') && <Drawer.Screen name="StaffOverview" component={StaffOverviewScreen} />}
             <Drawer.Screen name="Attendance" component={AttendanceScreen} />
-            <Drawer.Screen name="LiveMechanics" component={LiveMechanicsScreen} />
+            {allow('tracking.view') && <Drawer.Screen name="LiveMechanics" component={LiveMechanicsScreen} />}
             <Drawer.Screen name="Notifications" component={NotificationsScreen} />
             <Drawer.Screen name="EmployeeTerms" component={EmployeeTermsScreen} />
             <Drawer.Screen name="VendorTerms" component={VendorTerms} />
 
-            <Drawer.Screen name="CreateInvoice" component={CreateInoviceScreen} />
-            <Drawer.Screen name="Invoices" component={InvoiceScreen} />
-            <Drawer.Screen name="AdminLeads" component={AdminLeadNavigator} />
-            <Drawer.Screen name="Coupons" component={AdminCouponNavigator} />
-            <Drawer.Screen name="Banners" component={AdminBannerNavigator} />
-            <Drawer.Screen name="AdminNotifications" component={AdminNotificationNavigator} />
+            {allow('invoices.manage') && <Drawer.Screen name="CreateInvoice" component={CreateInoviceScreen} />}
+            {allow('invoices.manage') && <Drawer.Screen name="Invoices" component={InvoiceScreen} />}
+            {allow('leads.all') && <Drawer.Screen name="AdminLeads" component={AdminLeadNavigator} />}
+            {allow('coupons.manage') && <Drawer.Screen name="Coupons" component={AdminCouponNavigator} />}
+            {allow('banners.manage') && <Drawer.Screen name="Banners" component={AdminBannerNavigator} />}
+            {allow('notifications.send') && <Drawer.Screen name="AdminNotifications" component={AdminNotificationNavigator} />}
         </Drawer.Navigator>
     );
 }

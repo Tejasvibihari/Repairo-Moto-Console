@@ -18,7 +18,7 @@ import { staffOverviewService } from '../../../services/staffOverviewService';
 import { fmtDuration, todayKey } from '../../../utils/attendanceUtils';
 import { canGoNext, periodLabel, periodRange, shiftAnchor } from '../../../utils/adminAttendanceUtils';
 
-const ROLES = [
+const ROLES = [   // shown until the server's own list arrives
     { key: 'mechanic', label: 'Mechanics', icon: 'build-outline' },
     { key: 'delivery', label: 'Delivery', icon: 'bicycle-outline' },
     { key: 'telecaller', label: 'Telecallers', icon: 'call-outline' },
@@ -167,6 +167,7 @@ export default function StaffOverviewScreen() {
     const c = (mode === 'dark' ? DarkTheme : LightTheme).colors;
 
     const today = todayKey();
+    const [roles, setRoles] = useState(ROLES);
     const [role, setRole] = useState('mechanic');
     const [period, setPeriod] = useState('month');
     const [anchor, setAnchor] = useState(today);
@@ -182,7 +183,11 @@ export default function StaffOverviewScreen() {
     const load = useCallback(async (isRefresh = false) => {
         isRefresh ? setRefreshing(true) : setLoading(true);
         setError('');
-        try { setData(await staffOverviewService.list(role, from, to)); }
+        try {
+            const res = await staffOverviewService.list(role, from, to);
+            setData(res);
+            if (res?.roles?.length) setRoles(res.roles.map((r) => ({ key: r.key, label: r.name, icon: ROLES.find((k) => k.key === r.key)?.icon || 'person-outline' })));
+        }
         catch (e) { setError(e?.response?.data?.message || 'Could not load the overview.'); setData(null); }
         finally { setLoading(false); setRefreshing(false); }
     }, [role, from, to]);
@@ -204,8 +209,8 @@ export default function StaffOverviewScreen() {
         <TabScreenWrapper showMenuIcon>
             <View style={{ flex: 1 }}>
                 {/* role tabs */}
-                <View style={st.tabs}>
-                    {ROLES.map((r) => {
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={st.tabs}>
+                    {roles.map((r) => {
                         const on = role === r.key;
                         return (
                             <TouchableOpacity key={r.key} onPress={() => setRole(r.key)} activeOpacity={0.8}
@@ -215,7 +220,7 @@ export default function StaffOverviewScreen() {
                             </TouchableOpacity>
                         );
                     })}
-                </View>
+                </ScrollView>
 
                 {/* period */}
                 <View style={st.periodRow}>

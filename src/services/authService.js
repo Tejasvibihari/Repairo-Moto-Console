@@ -39,7 +39,7 @@ export const authService = {
             userKey = 'vendor';
         } else {
             // For employee sub-roles (mechanic, delivery, operational_manager, telecaller, employee)
-            url = '/api/employee/me';
+            url = '/api/employee/auth/me';
             userKey = 'employee';
         }
 

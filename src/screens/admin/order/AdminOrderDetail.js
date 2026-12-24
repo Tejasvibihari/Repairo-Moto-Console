@@ -16,6 +16,8 @@ import AssignmentPanel from '../../../components/admin/order/AssignmentPanel';
 import RescheduleModal, { canRescheduleStatus } from '../../../components/admin/order/RescheduleModal';
 import FollowUpReminderCard from '../../../components/admin/order/FollowUpReminderCard';
 import OrderTripCard from '../../../components/admin/order/OrderTripCard';
+import OrderJobsCard from '../../../components/admin/order/OrderJobsCard';
+import { can } from '../../../utils/access';
 import CancelOrderModal from '../../../components/admin/order/CancelOrderModal';
 import EstimatedCostCard from '../../../components/common/EstimatedCostCard';
 import useEmployee from '../../../hooks/useEmployee';
@@ -664,18 +666,18 @@ const mapStyles = StyleSheet.create({
 
 // ─── Action Buttons (updated to include COD and Force Status) ─────────────────
 const ActionButtons = ({
-    onManage, onGenerateBill, onViewInvoice, onMarkCod, onForceStatus,
+    onManage, canBill, onGenerateBill, onViewInvoice, onMarkCod, onForceStatus,
     theme, isCompletedAndPaid, isInvoiceGenerated, paymentStatus,
 }) => (
     <View style={fabStyles.container}>
         <View style={fabStyles.row}>
-            <TouchableOpacity
+            {onManage && <TouchableOpacity
                 style={[fabStyles.secondaryBtn, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
                 onPress={onManage}
             >
                 <Ionicons name="settings-outline" size={16} color={theme.colors.textPrimary} />
                 <Text style={[fabStyles.secondaryLabel, { color: theme.colors.textPrimary }]}>Manage</Text>
-            </TouchableOpacity>
+            </TouchableOpacity>}
 
             {isCompletedAndPaid ? (
                 <TouchableOpacity
@@ -685,7 +687,7 @@ const ActionButtons = ({
                     <Ionicons name="eye-outline" size={16} color="#1a1a1a" />
                     <Text style={fabStyles.primaryLabel}>View Invoice</Text>
                 </TouchableOpacity>
-            ) : isInvoiceGenerated && paymentStatus !== 'paid' ? (
+            ) : !canBill ? null : isInvoiceGenerated && paymentStatus !== 'paid' ? (
                 <TouchableOpacity
                     style={[fabStyles.codBtn, { backgroundColor: theme.colors.success }]}
                     onPress={onMarkCod}
@@ -741,13 +743,13 @@ const AssignmentSummaryCard = ({ order, theme, onManage }) => {
         <Card theme={theme}>
             <View style={assignStyles.row}>
                 <SectionLabel label="Assignment & Status" theme={theme} />
-                <TouchableOpacity
+                {onManage && <TouchableOpacity
                     onPress={onManage}
                     style={[assignStyles.editBtn, { backgroundColor: theme.colors.primary + '18', borderColor: theme.colors.primary + '30' }]}
                 >
                     <Ionicons name="pencil-outline" size={12} color={theme.colors.primary} />
                     <Text style={[assignStyles.editText, { color: theme.colors.primary }]}>Edit</Text>
-                </TouchableOpacity>
+                </TouchableOpacity>}
             </View>
             <View style={[assignStyles.statusRow, { backgroundColor: sc.bg, borderColor: sc.dot + '55' }]}>
                 <View style={[assignStyles.statusDot, { backgroundColor: sc.dot }]} />
@@ -798,6 +800,10 @@ const assignStyles = StyleSheet.create({
 export default function AdminOrderDetail({ route, navigation }) {
     const orderIdParam = route?.params?.order?._id || route?.params?.orderId;
     const mode = useSelector((s) => s.theme?.mode || 'light');
+    const user = useSelector((s) => s.auth.user);
+    const canManage = can(user, 'orders.manage');
+    const canMove = can(user, 'orders.reschedule');   // cancel + reschedule
+    const canBill = canManage || can(user, 'invoices.manage');
 
     const theme = mode === 'dark' ? DarkTheme : LightTheme;
     const [popup, setPopup] = useState({
@@ -1111,7 +1117,8 @@ export default function AdminOrderDetail({ route, navigation }) {
                     <Divider theme={theme} style={{ marginBottom: 16 }} />
 
                     <OrderTimeline order={order} theme={theme} />
-                    <AssignmentSummaryCard order={order} theme={theme} onManage={() => setPanelVisible(true)} />
+                    <AssignmentSummaryCard order={order} theme={theme} onManage={canManage ? () => setPanelVisible(true) : null} />
+                    <OrderJobsCard order={order} theme={theme} canManage={canManage} showAlert={showAlert} />
                     <OrderTripCard orderId={order._id} theme={theme} />
 
                     {(paymentStatus || isInvoiceGenerated) && <PaymentStatusCard order={order} theme={theme} />}
@@ -1205,7 +1212,7 @@ export default function AdminOrderDetail({ route, navigation }) {
                             ))}
                         </View>
 
-                        {canRescheduleStatus(order.status) && (
+                        {canMove && canRescheduleStatus(order.status) && (
                             <TouchableOpacity
                                 style={[styles.rescheduleBtn, { borderColor: theme.colors.primary + '66', backgroundColor: theme.colors.primary + '14' }]}
                                 onPress={() => setRescheduleVisible(true)}
@@ -1216,9 +1223,9 @@ export default function AdminOrderDetail({ route, navigation }) {
                             </TouchableOpacity>
                         )}
 
-                        <FollowUpReminderCard order={order} theme={theme} onChanged={fetchOrder} showAlert={showAlert} />
+                        {canManage && <FollowUpReminderCard order={order} theme={theme} onChanged={fetchOrder} showAlert={showAlert} />}
 
-                        {['Pending', 'Mechanic Assigned'].includes(order.status) && (
+                        {canMove && ['Pending', 'Mechanic Assigned'].includes(order.status) && (
                             <TouchableOpacity
                                 style={[styles.rescheduleBtn, { borderColor: 'rgba(255,107,107,0.4)', backgroundColor: 'rgba(255,107,107,0.10)' }]}
                                 onPress={() => setCancelVisible(true)}
@@ -1346,7 +1353,8 @@ export default function AdminOrderDetail({ route, navigation }) {
 
                     {/* Action Buttons */}
                     <ActionButtons
-                        onManage={() => setPanelVisible(true)}
+                        onManage={canManage ? () => setPanelVisible(true) : null}
+                        canBill={canBill}
                         onGenerateBill={handleGenerateBill}
                         onViewInvoice={handleViewInvoice}
                         onMarkCod={() => setCodModalVisible(true)}

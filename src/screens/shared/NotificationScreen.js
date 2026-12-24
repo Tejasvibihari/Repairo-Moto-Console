@@ -160,7 +160,7 @@ export default function NotificationsScreen({ navigation }) {
         }
 
         if (ORDER_NOTIFICATION_TYPES.includes(item.type)) {
-            openOrderFromNotification(user, { orderId, screenOrderId: item.data?.screenOrderId });
+            openOrderFromNotification(user, { orderId, screenOrderId: item.data?.screenOrderId, job: item.data?.job });
         }
     };
 

@@ -1,4 +1,5 @@
 // Pure helpers for the Services screens (no React / React Native imports).
+import { can } from './access';
 
 export const MAX_NAME = 120;
 export const MAX_DESCRIPTION = 2000;
@@ -80,14 +81,8 @@ export const validateServiceForm = ({ name, price, estimatedMinutes, priority })
     return null;
 };
 
-// ── who may manage services (mirrors server `requireAdminOrManager`) ───────────
-const normalizeRole = (v) => String(v || '').trim().toLowerCase().replace(/_/g, ' ');
-const MANAGER_ROLES = ['manager', 'operational manager', 'ops manager'];
-
-export const canManageServices = (role, user) => {
-    if (normalizeRole(role) === 'admin') return true;
-    return [role, user?.position].map(normalizeRole).some((v) => MANAGER_ROLES.includes(v));
-};
+// ── who may manage services (decided by the role) ───────────
+export const canManageServices = (role, user) => can(user, 'services.manage');
 
 // ── list sorting / filtering (Services screen) ─────────────────────────────────
 export const PAGE_SIZE = 20;
